@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Launchd Manager</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header>
+      <input
+        id="search"
+        type="search"
+        placeholder="Filter by label…"
+        autocomplete="off"
+        spellcheck="false"
+      />
+      <nav id="scopes" class="scopes"></nav>
+      <span id="count" class="count"></span>
+      <button id="refresh" class="chip" title="Rescan plists and launchctl">↻</button>
+    </header>
+
+    <main>
+      <table>
+        <thead>
+          <tr>
+            <th class="status"></th>
+            <th>Job</th>
+            <th class="where">Location</th>
+            <th class="num">PID</th>
+            <th class="num">Exit</th>
+            <th class="actions"></th>
+          </tr>
+        </thead>
+        <tbody id="rows"></tbody>
+      </table>
+      <p id="empty" class="empty" hidden>No jobs match this filter.</p>
+    </main>
+
+    <footer id="message"></footer>
+
+    <script src="main.js"></script>
+  </body>
+</html>

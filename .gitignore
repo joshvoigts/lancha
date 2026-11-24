@@ -1,0 +1,5 @@
+/target
+/src-tauri/rcargo.toml
+/src-tauri/target
+/src-tauri/icons/icon.png
+.DS_Store

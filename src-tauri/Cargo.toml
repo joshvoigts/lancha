@@ -1,0 +1,22 @@
+[package]
+name = "launchd-manager"
+version = "0.1.0"
+edition = "2021"
+description = "A small Tauri front end for launchd"
+
+[build-dependencies]
+tauri-build = "2"
+# Only used to draw a placeholder icon at build time; see build.rs.
+png = "0.18"
+
+[dependencies]
+tauri = "2"
+serde = { version = "1", features = ["derive"] }
+plist = "1"
+libc = "0.2"
+
+[features]
+# Tauri serves the embedded `../ui` files over its own protocol instead of a
+# dev server, so a plain `cargo run` shows the real UI.
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
