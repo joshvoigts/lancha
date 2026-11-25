@@ -125,6 +125,9 @@ failures are reported in the footer as-is.
 ## Notes
 
 - macOS only; paths and domains are hard-coded.
+- The UI follows the system appearance (`prefers-color-scheme`), including
+  native form controls, and switches live when you toggle Light/Dark in System
+  Settings.
 - `launchctl print-disabled system` needs root, so Enable/Disable state shown
   for daemons assumes "enabled" unless the app happens to be running as root.
 - `/System/Library/...` entries are SIP-protected. They are read-only in

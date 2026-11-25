@@ -1,14 +1,53 @@
+/* Light is the base palette; the dark block below overrides it when macOS is in
+   dark mode. `color-scheme` makes the native bits — scrollbars, checkboxes,
+   selects, the number spinner — follow the same choice. */
 :root {
-  --bg: #1b1b1e;
-  --panel: #232326;
-  --raised: #2c2c30;
-  --line: #38383d;
-  --text: #ececee;
-  --dim: #8b8b91;
-  --green: #30d158;
-  --orange: #ff9f0a;
-  --red: #ff453a;
-  --blue: #0a84ff;
+  color-scheme: light dark;
+  --bg: #f4f4f6;
+  --panel: #ebebed;
+  --raised: #ffffff;
+  --raised-hover: #f0f0f2;
+  --line: #d4d4d9;
+  --text: #1d1d1f;
+  --dim: #6e6e73;
+  --blue: #007aff;
+  --blue-hover: #0a84ff;
+  --green: #34c759;
+  --orange: #ff9500;
+  --red: #ff3b30;
+  --hover: rgb(0 0 0 / 4%);
+  --badge: rgb(0 0 0 / 6%);
+  --dot-off: #c2c2c8;
+  --glow: rgb(52 199 89 / 18%);
+  --accent-weak: rgb(0 122 255 / 12%);
+  --accent-line: rgb(0 122 255 / 45%);
+  --scrim: rgb(0 0 0 / 20%);
+  --shadow: 0 24px 60px rgb(0 0 0 / 18%);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1b1b1e;
+    --panel: #232326;
+    --raised: #2c2c30;
+    --raised-hover: #3a3a40;
+    --line: #38383d;
+    --text: #ececee;
+    --dim: #8b8b91;
+    --blue: #0a84ff;
+    --blue-hover: #3a9bff;
+    --green: #30d158;
+    --orange: #ff9f0a;
+    --red: #ff453a;
+    --hover: rgb(255 255 255 / 4%);
+    --badge: rgb(255 255 255 / 8%);
+    --dot-off: #5a5a60;
+    --glow: rgb(48 209 88 / 15%);
+    --accent-weak: rgb(10 132 255 / 18%);
+    --accent-line: rgb(10 132 255 / 55%);
+    --scrim: rgb(0 0 0 / 45%);
+    --shadow: 0 24px 60px rgb(0 0 0 / 45%);
+  }
 }
 
 * {
@@ -89,8 +128,8 @@ header {
 }
 
 .chip.on {
-  background: rgb(10 132 255 / 18%);
-  border-color: rgb(10 132 255 / 55%);
+  background: var(--accent-weak);
+  border-color: var(--accent-line);
   color: var(--text);
 }
 
@@ -101,7 +140,7 @@ header {
 }
 
 .chip.strong:hover {
-  background: #3a3a40;
+  background: var(--raised-hover);
 }
 
 /* Table */
@@ -131,12 +170,12 @@ thead th {
 
 tbody td {
   padding: 5px 10px;
-  border-bottom: 1px solid rgb(255 255 255 / 4%);
+  border-bottom: 1px solid var(--hover);
   white-space: nowrap;
 }
 
 tbody tr:hover {
-  background: rgb(255 255 255 / 4%);
+  background: var(--hover);
 }
 
 td.status {
@@ -176,12 +215,12 @@ td.actions {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: #5a5a60;
+  background: var(--dot-off);
 }
 
 .dot.running {
   background: var(--green);
-  box-shadow: 0 0 0 3px rgb(48 209 88 / 15%);
+  box-shadow: 0 0 0 3px var(--glow);
 }
 
 .dot.idle {
@@ -193,14 +232,14 @@ td.actions {
 }
 
 .dot.stopped {
-  background: #5a5a60;
+  background: var(--dot-off);
 }
 
 .badge {
   margin-left: 8px;
   padding: 0 6px;
   border-radius: 999px;
-  background: rgb(255 255 255 / 8%);
+  background: var(--badge);
   color: var(--dim);
   font-size: 10.5px;
   text-transform: uppercase;
@@ -222,7 +261,7 @@ tbody button {
 }
 
 tbody button:hover:not(:disabled) {
-  background: #3a3a40;
+  background: var(--raised-hover);
 }
 
 tbody button:disabled {
@@ -262,7 +301,7 @@ footer.error {
   align-items: center;
   justify-content: center;
   padding: 24px;
-  background: rgb(0 0 0 / 45%);
+  background: var(--scrim);
 }
 
 .overlay[hidden] {
@@ -278,7 +317,7 @@ footer.error {
   border: 1px solid var(--line);
   border-radius: 12px;
   background: var(--panel);
-  box-shadow: 0 24px 60px rgb(0 0 0 / 45%);
+  box-shadow: var(--shadow);
 }
 
 .sheet h2 {
@@ -375,7 +414,7 @@ footer.error {
 }
 
 .sheet-footer button:hover {
-  background: #3a3a40;
+  background: var(--raised-hover);
 }
 
 .sheet-footer .ghost {
@@ -393,5 +432,5 @@ footer.error {
 }
 
 .sheet-footer .primary:hover {
-  background: #3a9bff;
+  background: var(--blue-hover);
 }
