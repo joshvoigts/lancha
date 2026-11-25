@@ -137,8 +137,15 @@ failures are reported in the footer as-is.
 ## Layout
 
 ```
-ui/                    static frontend (index.html, main.js, style.css)
-src-tauri/src/main.rs  Tauri setup and the two commands
-src-tauri/src/launchd.rs  scanning, launchctl parsing, actions
-src-tauri/build.rs     draws the placeholder icon, runs tauri-build
+ui/                       static frontend (index.html, main.js, style.css)
+src-tauri/src/main.rs     entry point and the platform gate
+src-tauri/src/app.rs      the Tauri window and its four commands (macOS only)
+src-tauri/src/launchd.rs  scanning, launchctl, plist read/write, tests
+src-tauri/build.rs        draws the placeholder icon, runs tauri-build
 ```
+
+Only `app.rs` and the two macOS-only build steps are platform-bound: the `tauri`
+and `tauri-build` dependencies are declared under
+`[target.'cfg(target_os = "macos")']`, so `cargo test` builds and runs the
+`launchd` tests on Linux too (and doesn't drag in GTK or dbus). On other
+platforms the binary compiles to a stub that exits with a message.

@@ -1,38 +1,22 @@
 // No frontend build step: the files in `../ui` are embedded at compile time and
 // served over Tauri's own protocol.
 
+// launchd is macOS-only, but this module is plain Rust — it shells out to
+// `launchctl` and never touches Tauri — so its tests run on any host. Only the
+// shell in `app` is platform-bound.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod launchd;
 
-#[tauri::command]
-async fn list_jobs() -> launchd::Snapshot {
-    launchd::scan()
-}
+#[cfg(target_os = "macos")]
+mod app;
 
-#[tauri::command]
-async fn job_action(
-    action: String,
-    path: String,
-    label: String,
-    domain: String,
-) -> Result<String, String> {
-    launchd::action(&action, &path, &label, &domain)
-}
-
-#[tauri::command]
-async fn read_job(path: String) -> Result<launchd::Draft, String> {
-    launchd::read_job(&path)
-}
-
-#[tauri::command]
-async fn save_job(draft: launchd::Draft) -> Result<String, String> {
-    launchd::save_job(draft)
-}
-
+#[cfg(target_os = "macos")]
 fn main() {
-    tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![
-            list_jobs, job_action, read_job, save_job
-        ])
-        .run(tauri::generate_context!())
-        .expect("failed to run the app");
+    app::run();
+}
+
+#[cfg(not(target_os = "macos"))]
+fn main() {
+    eprintln!("launchd only exists on macOS");
+    std::process::exit(1);
 }

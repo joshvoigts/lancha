@@ -4,19 +4,17 @@ version = "0.1.0"
 edition = "2021"
 description = "A small Tauri front end for launchd"
 
-[build-dependencies]
-tauri-build = "2"
-# Only used to draw a placeholder icon at build time; see build.rs.
-png = "0.18"
-
+# launchd only exists on macOS, so the GUI stack is macOS-only too. The rest —
+# plist parsing, launchctl, the tests — is plain Rust, which keeps `cargo test`
+# runnable on a Linux box.
 [dependencies]
-tauri = "2"
 serde = { version = "1", features = ["derive"] }
 plist = "1"
 libc = "0.2"
 
-[features]
-# Tauri serves the embedded `../ui` files over its own protocol instead of a
-# dev server, so a plain `cargo run` shows the real UI.
-default = ["custom-protocol"]
-custom-protocol = ["tauri/custom-protocol"]
+[target.'cfg(target_os = "macos")'.dependencies]
+tauri = "2"
+
+[target.'cfg(target_os = "macos")'.build-dependencies]
+tauri-build = "2"
+png = "0.18"

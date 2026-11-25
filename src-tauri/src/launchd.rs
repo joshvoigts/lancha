@@ -7,12 +7,13 @@
 //!
 //! Nothing is cached between scans, so the table can never drift from reality.
 
+use plist::{Dictionary, Value};
+use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::LazyLock;
-
-use serde::{Deserialize, Serialize};
 
 const LAUNCHCTL: &str = "/bin/launchctl";
 
@@ -159,7 +160,7 @@ pub fn scan() -> Snapshot {
 
 /// The plist's `Label`, or the file name for plists we cannot parse.
 fn label_of(path: &Path) -> Option<String> {
-    let label = plist::Value::from_file(path)
+    let label = Value::from_file(path)
         .ok()
         .as_ref()
         .and_then(|value| value.as_dictionary())
@@ -200,12 +201,9 @@ fn statuses() -> HashMap<String, Status> {
 fn parse_list(text: &str, statuses: &mut HashMap<String, Status>) {
     for line in text.lines() {
         let mut fields = line.split_whitespace();
-        let (Some(pid), Some(code), Some(label), None) = (
-            fields.next(),
-            fields.next(),
-            fields.next(),
-            fields.next(),
-        ) else {
+        let (Some(pid), Some(code), Some(label), None) =
+            (fields.next(), fields.next(), fields.next(), fields.next())
+        else {
             continue;
         };
         if pid == "PID" {
@@ -257,15 +255,17 @@ fn parse_print(text: &str, statuses: &mut HashMap<String, Status>) {
             continue;
         }
 
-        statuses.entry(label.trim_matches('"').to_owned()).or_insert(Status {
-            loaded: true,
-            pid: pid.parse().ok(),
-            last_exit: if fields.len() == 3 {
-                fields[1].parse().ok()
-            } else {
-                None
-            },
-        });
+        statuses
+            .entry(label.trim_matches('"').to_owned())
+            .or_insert(Status {
+                loaded: true,
+                pid: pid.parse().ok(),
+                last_exit: if fields.len() == 3 {
+                    fields[1].parse().ok()
+                } else {
+                    None
+                },
+            });
     }
 }
 
@@ -281,7 +281,10 @@ fn disabled_services() -> HashMap<String, HashSet<String>> {
             continue;
         };
         if output.status.success() {
-            disabled.insert(domain, parse_disabled(&String::from_utf8_lossy(&output.stdout)));
+            disabled.insert(
+                domain,
+                parse_disabled(&String::from_utf8_lossy(&output.stdout)),
+            );
         }
     }
 
@@ -361,7 +364,7 @@ const MANAGED: [&str; 9] = [
 
 /// Fill a draft from a plist on disk.
 pub fn read_job(path: &str) -> Result<Draft, String> {
-    let value = plist::Value::from_file(path).map_err(|error| error.to_string())?;
+    let value = Value::from_file(path).map_err(|error| error.to_string())?;
     let dict = value
         .as_dictionary()
         .ok_or_else(|| format!("{path} is not a plist dictionary"))?;
@@ -380,7 +383,9 @@ pub fn read_job(path: &str) -> Result<Draft, String> {
         working_directory: text(dict, "WorkingDirectory"),
         run_at_load: flag(dict, "RunAtLoad"),
         keep_alive: flag(dict, "KeepAlive"),
-        start_interval: dict.get("StartInterval").and_then(|value| value.as_unsigned_integer()),
+        start_interval: dict
+            .get("StartInterval")
+            .and_then(|value| value.as_unsigned_integer()),
         stdout_path: text(dict, "StandardOutPath"),
         stderr_path: text(dict, "StandardErrorPath"),
     })
@@ -408,7 +413,7 @@ pub fn save_job(draft: Draft) -> Result<String, String> {
     }
 
     // Start from the file as it is now: keys the form does not show are not ours to drop.
-    let mut dict = plist::Value::from_file(&path)
+    let mut dict = Value::from_file(&path)
         .ok()
         .and_then(|value| value.into_dictionary())
         .unwrap_or_default();
@@ -424,7 +429,7 @@ pub fn save_job(draft: Draft) -> Result<String, String> {
     patch(&mut dict, &draft, &label);
 
     let mut xml = Vec::new();
-    plist::Value::Dictionary(dict)
+    Value::Dictionary(dict)
         .to_writer_xml(&mut xml)
         .map_err(|error| error.to_string())?;
     write(&path, &xml)?;
@@ -435,7 +440,10 @@ pub fn save_job(draft: Draft) -> Result<String, String> {
             let service = format!("{}/{}", scope.domain, label);
             launchctl(&["bootout", service.as_str()], true)?;
         }
-        launchctl(&["bootstrap", scope.domain.as_str(), location.as_str()], true)?;
+        launchctl(
+            &["bootstrap", scope.domain.as_str(), location.as_str()],
+            true,
+        )?;
         return Ok(format!("saved and reloaded {}", path.display()));
     }
 
@@ -443,36 +451,36 @@ pub fn save_job(draft: Draft) -> Result<String, String> {
 }
 
 /// Overwrite the keys the form owns, leaving the rest of the dictionary alone.
-fn patch(dict: &mut plist::Dictionary, draft: &Draft, label: &str) {
+fn patch(dict: &mut Dictionary, draft: &Draft, label: &str) {
     for key in MANAGED {
         let _ = dict.remove(key);
     }
 
-    set(dict, "Label", plist::Value::from(label));
+    set(dict, "Label", Value::from(label));
 
     // launchd wants an absolute executable in `Program`; `ProgramArguments[0]`
     // is argv[0], so repeat the program there and append only real arguments.
     let program = draft.program.trim();
-    let mut argv = vec![plist::Value::from(program)];
+    let mut argv = vec![Value::from(program)];
     argv.extend(
         draft
             .arguments
             .iter()
             .map(|arg| arg.trim())
             .filter(|arg| !arg.is_empty())
-            .map(|arg| plist::Value::from(arg.to_string())),
+            .map(|arg| Value::from(arg.to_string())),
     );
-    set(dict, "Program", plist::Value::from(program));
-    set(dict, "ProgramArguments", plist::Value::Array(argv));
+    set(dict, "Program", Value::from(program));
+    set(dict, "ProgramArguments", Value::Array(argv));
 
     if draft.run_at_load {
-        set(dict, "RunAtLoad", plist::Value::from(true));
+        set(dict, "RunAtLoad", Value::from(true));
     }
     if draft.keep_alive {
-        set(dict, "KeepAlive", plist::Value::from(true));
+        set(dict, "KeepAlive", Value::from(true));
     }
     if let Some(interval) = draft.start_interval.filter(|seconds| *seconds > 0) {
-        set(dict, "StartInterval", plist::Value::from(interval));
+        set(dict, "StartInterval", Value::from(interval));
     }
 
     for (key, value) in [
@@ -481,12 +489,12 @@ fn patch(dict: &mut plist::Dictionary, draft: &Draft, label: &str) {
         ("StandardErrorPath", draft.stderr_path.trim()),
     ] {
         if !value.is_empty() {
-            set(dict, key, plist::Value::from(value));
+            set(dict, key, Value::from(value));
         }
     }
 }
 
-fn set(dict: &mut plist::Dictionary, key: &str, value: plist::Value) {
+fn set(dict: &mut Dictionary, key: &str, value: Value) {
     let _ = dict.insert(key.to_string(), value);
 }
 
@@ -529,13 +537,14 @@ fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
 
     match std::fs::write(path, bytes) {
         Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => install(path, bytes),
+        Err(error) if error.kind() == ErrorKind::PermissionDenied => install(path, bytes),
         Err(error) => Err(format!("{}: {error}", path.display())),
     }
 }
 
 fn install(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let staging = std::env::temp_dir().join(format!("launchd-manager-{}.plist", std::process::id()));
+    let staging =
+        std::env::temp_dir().join(format!("launchd-manager-{}.plist", std::process::id()));
     std::fs::write(&staging, bytes).map_err(|error| error.to_string())?;
 
     let source = staging.to_string_lossy().into_owned();
@@ -559,7 +568,7 @@ fn install(path: &Path, bytes: &[u8]) -> Result<(), String> {
 }
 
 /// Split a plist into the executable and the arguments after argv[0].
-fn program_and_arguments(dict: &plist::Dictionary) -> (String, Vec<String>) {
+fn program_and_arguments(dict: &Dictionary) -> (String, Vec<String>) {
     let argv: Vec<String> = dict
         .get("ProgramArguments")
         .and_then(|value| value.as_array())
@@ -578,14 +587,14 @@ fn program_and_arguments(dict: &plist::Dictionary) -> (String, Vec<String>) {
     (program, argv.into_iter().skip(1).collect())
 }
 
-fn text(dict: &plist::Dictionary, key: &str) -> String {
+fn text(dict: &Dictionary, key: &str) -> String {
     dict.get(key)
         .and_then(|value| value.as_string())
         .unwrap_or_default()
         .to_string()
 }
 
-fn flag(dict: &plist::Dictionary, key: &str) -> bool {
+fn flag(dict: &Dictionary, key: &str) -> bool {
     dict.get(key)
         .and_then(|value| value.as_boolean())
         .unwrap_or(false)
@@ -784,8 +793,11 @@ disabled services = {
 
     #[test]
     fn new_jobs_land_in_the_chosen_folder() {
-        let (path, scope) =
-            destination(&draft("", "user-agent", "com.example.job"), "com.example.job").unwrap();
+        let (path, scope) = destination(
+            &draft("", "user-agent", "com.example.job"),
+            "com.example.job",
+        )
+        .unwrap();
 
         assert_eq!(scope.slug, "user-agent");
         assert!(path.ends_with("Library/LaunchAgents/com.example.job.plist"));
@@ -810,14 +822,10 @@ disabled services = {
 
     #[test]
     fn keeps_keys_the_form_does_not_show() {
-        let mut dict = plist::Dictionary::new();
-        set(&mut dict, "Label", plist::Value::from("com.example.old"));
-        set(&mut dict, "RunAtLoad", plist::Value::from(true));
-        set(
-            &mut dict,
-            "Sockets",
-            plist::Value::Dictionary(plist::Dictionary::new()),
-        );
+        let mut dict = Dictionary::new();
+        set(&mut dict, "Label", Value::from("com.example.old"));
+        set(&mut dict, "RunAtLoad", Value::from(true));
+        set(&mut dict, "Sockets", Value::Dictionary(Dictionary::new()));
 
         let mut edited = draft("", "user-agent", "com.example.new");
         edited.program = "/bin/echo".to_string();
@@ -830,22 +838,22 @@ disabled services = {
         assert!(!flag(&dict, "RunAtLoad"), "unchecking clears the key");
         assert_eq!(
             dict.get("ProgramArguments"),
-            Some(&plist::Value::Array(vec![
-                plist::Value::from("/bin/echo"),
-                plist::Value::from("hello"),
+            Some(&Value::Array(vec![
+                Value::from("/bin/echo"),
+                Value::from("hello"),
             ]))
         );
     }
 
     #[test]
     fn program_arguments_without_a_program_name_the_executable() {
-        let mut dict = plist::Dictionary::new();
+        let mut dict = Dictionary::new();
         set(
             &mut dict,
             "ProgramArguments",
-            plist::Value::Array(vec![
-                plist::Value::from("/usr/local/bin/mw"),
-                plist::Value::from("--tick"),
+            Value::Array(vec![
+                Value::from("/usr/local/bin/mw"),
+                Value::from("--tick"),
             ]),
         );
 
@@ -857,15 +865,12 @@ disabled services = {
 
     #[test]
     fn argv0_is_never_an_argument() {
-        let mut dict = plist::Dictionary::new();
-        set(&mut dict, "Program", plist::Value::from("/opt/homebrew/bin/mw"));
+        let mut dict = Dictionary::new();
+        set(&mut dict, "Program", Value::from("/opt/homebrew/bin/mw"));
         set(
             &mut dict,
             "ProgramArguments",
-            plist::Value::Array(vec![
-                plist::Value::from("mw"),
-                plist::Value::from("--tick"),
-            ]),
+            Value::Array(vec![Value::from("mw"), Value::from("--tick")]),
         );
 
         let (program, arguments) = program_and_arguments(&dict);
@@ -876,7 +881,7 @@ disabled services = {
 
     #[test]
     fn a_draft_survives_a_round_trip() {
-        let mut dict = plist::Dictionary::new();
+        let mut dict = Dictionary::new();
         let mut source = draft("", "user-agent", "com.example.job");
         source.program = "/usr/local/bin/mw".to_string();
         source.arguments = vec!["--tick".to_string(), "--quiet".to_string()];

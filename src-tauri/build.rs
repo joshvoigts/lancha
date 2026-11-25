@@ -2,14 +2,21 @@
 //! build without it. Drawing a placeholder here keeps the repo free of committed
 //! images; drop your own PNG in place (or run `cargo tauri icon`) to replace it.
 
-use std::path::Path;
-
 fn main() {
-    ensure_icon();
-    tauri_build::build();
+    #[cfg(target_os = "macos")]
+    {
+        ensure_icon();
+        tauri_build::build();
+    }
 }
 
+#[cfg(target_os = "macos")]
 fn ensure_icon() {
+    use png::{BitDepth, ColorType, Encoder};
+    use std::fs::{self, File};
+    use std::io::BufWriter;
+    use std::path::Path;
+
     let path = Path::new("icons/icon.png");
     println!("cargo:rerun-if-changed=icons");
 
@@ -17,7 +24,7 @@ fn ensure_icon() {
         return;
     }
 
-    std::fs::create_dir_all("icons").expect("could not create icons/");
+    fs::create_dir_all("icons").expect("could not create icons/");
 
     let size = 64u32;
     let mut rgba = Vec::with_capacity((size * size * 4) as usize);
@@ -27,10 +34,10 @@ fn ensure_icon() {
         }
     }
 
-    let file = std::fs::File::create(path).expect("could not create icons/icon.png");
-    let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), size, size);
-    encoder.set_color(png::ColorType::Rgba);
-    encoder.set_depth(png::BitDepth::Eight);
+    let file = File::create(path).expect("could not create icons/icon.png");
+    let mut encoder = Encoder::new(BufWriter::new(file), size, size);
+    encoder.set_color(ColorType::Rgba);
+    encoder.set_depth(BitDepth::Eight);
     encoder
         .write_header()
         .expect("could not write PNG header")
@@ -39,6 +46,7 @@ fn ensure_icon() {
 }
 
 /// A dark rounded square with a green ring and dot: a service that is up.
+#[cfg(target_os = "macos")]
 fn icon_pixel(x: f32, y: f32, size: f32) -> [u8; 4] {
     let center = size / 2.0;
     let distance = ((x - center).powi(2) + (y - center).powi(2)).sqrt();
