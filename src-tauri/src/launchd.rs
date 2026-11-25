@@ -10,8 +10,9 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::LazyLock;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 const LAUNCHCTL: &str = "/bin/launchctl";
 
@@ -32,6 +33,15 @@ pub struct Job {
     pub loaded: bool,
     /// Marked disabled in launchd's overrides database.
     pub disabled: bool,
+}
+
+/// One scan's worth of data.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Snapshot {
+    pub jobs: Vec<Job>,
+    /// Label prefix of jobs this user created, e.g. `com.example.`
+    pub owned_prefix: String,
 }
 
 /// A plist directory together with the domain its jobs live in.
@@ -84,8 +94,28 @@ fn domains() -> Vec<String> {
         .collect()
 }
 
+/// The login name, resolved once, used to spot jobs the user created.
+static USERNAME: LazyLock<String> = LazyLock::new(|| {
+    let whoami = Command::new("/usr/bin/whoami")
+        .output()
+        .ok()
+        .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+        .filter(|name| !name.is_empty());
+
+    whoami.unwrap_or_else(|| std::env::var("USER").unwrap_or_default())
+});
+
+/// Reverse-DNS prefix the user's own jobs are expected to share.
+pub fn owned_prefix() -> String {
+    prefix_for(&USERNAME)
+}
+
+fn prefix_for(user: &str) -> String {
+    format!("com.{user}.")
+}
+
 /// Read every plist and merge in what launchctl knows about it.
-pub fn scan() -> Vec<Job> {
+pub fn scan() -> Snapshot {
     let statuses = statuses();
     let disabled = disabled_services();
     let mut jobs = Vec::new();
@@ -121,7 +151,10 @@ pub fn scan() -> Vec<Job> {
     }
 
     jobs.sort_by_cached_key(|job| job.label.to_lowercase());
-    jobs
+    Snapshot {
+        jobs,
+        owned_prefix: owned_prefix(),
+    }
 }
 
 /// The plist's `Label`, or the file name for plists we cannot parse.
@@ -267,11 +300,13 @@ fn parse_disabled(text: &str) -> HashSet<String> {
 
 /// Run one of the verbs the UI exposes.
 pub fn action(action: &str, path: &str, label: &str, domain: &str) -> Result<String, String> {
-    if action == "reveal" {
-        Command::new("/usr/bin/open")
-            .args(["-R", path])
-            .output()
-            .map_err(|error| error.to_string())?;
+    // File verbs, not launchctl ones.
+    if action == "reveal" || action == "edit" {
+        let mut open = Command::new("/usr/bin/open");
+        if action == "reveal" {
+            open.arg("-R");
+        }
+        open.arg(path).output().map_err(|error| error.to_string())?;
         return Ok(String::new());
     }
 
@@ -288,6 +323,272 @@ pub fn action(action: &str, path: &str, label: &str, domain: &str) -> Result<Str
     };
 
     launchctl(&args, domain == "system")
+}
+
+// Reading and writing plists
+
+/// The subset of a plist the form edits. Every other key in the file is left
+/// alone on save, so hand-written plists survive a round trip.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Draft {
+    /// Existing plist; empty when the job is new.
+    pub path: String,
+    /// Where a new plist goes: `user-agent`, `global-agent` or `global-daemon`.
+    pub scope: String,
+    pub label: String,
+    pub program: String,
+    pub arguments: Vec<String>,
+    pub working_directory: String,
+    pub run_at_load: bool,
+    pub keep_alive: bool,
+    pub start_interval: Option<u64>,
+    pub stdout_path: String,
+    pub stderr_path: String,
+}
+
+const MANAGED: [&str; 9] = [
+    "Label",
+    "Program",
+    "ProgramArguments",
+    "RunAtLoad",
+    "KeepAlive",
+    "StartInterval",
+    "WorkingDirectory",
+    "StandardOutPath",
+    "StandardErrorPath",
+];
+
+/// Fill a draft from a plist on disk.
+pub fn read_job(path: &str) -> Result<Draft, String> {
+    let value = plist::Value::from_file(path).map_err(|error| error.to_string())?;
+    let dict = value
+        .as_dictionary()
+        .ok_or_else(|| format!("{path} is not a plist dictionary"))?;
+    let scope = scope_for_path(Path::new(path)).map_or("user-agent", |scope| scope.slug);
+
+    // `ProgramArguments[0]` is argv[0], so it is the executable when `Program`
+    // is absent — never an argument. Everything after it is a real argument.
+    let (program, arguments) = program_and_arguments(dict);
+
+    Ok(Draft {
+        path: path.to_string(),
+        scope: scope.to_string(),
+        label: text(dict, "Label"),
+        program,
+        arguments,
+        working_directory: text(dict, "WorkingDirectory"),
+        run_at_load: flag(dict, "RunAtLoad"),
+        keep_alive: flag(dict, "KeepAlive"),
+        start_interval: dict.get("StartInterval").and_then(|value| value.as_unsigned_integer()),
+        stdout_path: text(dict, "StandardOutPath"),
+        stderr_path: text(dict, "StandardErrorPath"),
+    })
+}
+
+/// Write a draft back, reloading the job if launchd already had it.
+pub fn save_job(draft: Draft) -> Result<String, String> {
+    let label = draft.label.trim().to_owned();
+    if label.is_empty() {
+        return Err("a job needs a label".to_string());
+    }
+    if label.contains('/') || label.contains(char::is_whitespace) {
+        return Err("labels cannot contain spaces or slashes".to_string());
+    }
+    if draft.program.trim().is_empty() {
+        return Err("a job needs a program, e.g. /usr/local/bin/thing".to_string());
+    }
+
+    let (path, scope) = destination(&draft, &label)?;
+    if draft.path.is_empty() && path.exists() {
+        return Err(format!(
+            "{} already exists — open that row and press Edit instead",
+            path.display()
+        ));
+    }
+
+    // Start from the file as it is now: keys the form does not show are not ours to drop.
+    let mut dict = plist::Value::from_file(&path)
+        .ok()
+        .and_then(|value| value.into_dictionary())
+        .unwrap_or_default();
+    let previous_label = text(&dict, "Label");
+    let loaded = !previous_label.is_empty() && is_loaded(&scope.domain, &previous_label);
+
+    if loaded && previous_label != label {
+        // launchd knows the job by its old name; drop that before re-adding it.
+        let stale = format!("{}/{}", scope.domain, previous_label);
+        let _ = launchctl(&["bootout", stale.as_str()], true);
+    }
+
+    patch(&mut dict, &draft, &label);
+
+    let mut xml = Vec::new();
+    plist::Value::Dictionary(dict)
+        .to_writer_xml(&mut xml)
+        .map_err(|error| error.to_string())?;
+    write(&path, &xml)?;
+
+    if loaded {
+        let location = path.to_string_lossy().into_owned();
+        if previous_label == label {
+            let service = format!("{}/{}", scope.domain, label);
+            launchctl(&["bootout", service.as_str()], true)?;
+        }
+        launchctl(&["bootstrap", scope.domain.as_str(), location.as_str()], true)?;
+        return Ok(format!("saved and reloaded {}", path.display()));
+    }
+
+    Ok(format!("saved {}", path.display()))
+}
+
+/// Overwrite the keys the form owns, leaving the rest of the dictionary alone.
+fn patch(dict: &mut plist::Dictionary, draft: &Draft, label: &str) {
+    for key in MANAGED {
+        let _ = dict.remove(key);
+    }
+
+    set(dict, "Label", plist::Value::from(label));
+
+    // launchd wants an absolute executable in `Program`; `ProgramArguments[0]`
+    // is argv[0], so repeat the program there and append only real arguments.
+    let program = draft.program.trim();
+    let mut argv = vec![plist::Value::from(program)];
+    argv.extend(
+        draft
+            .arguments
+            .iter()
+            .map(|arg| arg.trim())
+            .filter(|arg| !arg.is_empty())
+            .map(|arg| plist::Value::from(arg.to_string())),
+    );
+    set(dict, "Program", plist::Value::from(program));
+    set(dict, "ProgramArguments", plist::Value::Array(argv));
+
+    if draft.run_at_load {
+        set(dict, "RunAtLoad", plist::Value::from(true));
+    }
+    if draft.keep_alive {
+        set(dict, "KeepAlive", plist::Value::from(true));
+    }
+    if let Some(interval) = draft.start_interval.filter(|seconds| *seconds > 0) {
+        set(dict, "StartInterval", plist::Value::from(interval));
+    }
+
+    for (key, value) in [
+        ("WorkingDirectory", draft.working_directory.trim()),
+        ("StandardOutPath", draft.stdout_path.trim()),
+        ("StandardErrorPath", draft.stderr_path.trim()),
+    ] {
+        if !value.is_empty() {
+            set(dict, key, plist::Value::from(value));
+        }
+    }
+}
+
+fn set(dict: &mut plist::Dictionary, key: &str, value: plist::Value) {
+    let _ = dict.insert(key.to_string(), value);
+}
+
+/// Where a draft should be written, and the domain that owns it.
+fn destination(draft: &Draft, label: &str) -> Result<(PathBuf, Scope), String> {
+    if !draft.path.is_empty() {
+        let path = PathBuf::from(&draft.path);
+        let scope = scope_for_path(&path)
+            .ok_or_else(|| format!("{} is outside the launchd folders", path.display()))?;
+        return Ok((path, scope));
+    }
+
+    let scope = scopes()
+        .into_iter()
+        .find(|scope| scope.slug == draft.scope)
+        .ok_or_else(|| format!("unknown location `{}`", draft.scope))?;
+    let path = scope.dir.join(format!("{label}.plist"));
+    Ok((path, scope))
+}
+
+fn scope_for_path(path: &Path) -> Option<Scope> {
+    scopes()
+        .into_iter()
+        .find(|scope| path.starts_with(&scope.dir))
+}
+
+fn is_loaded(domain: &str, label: &str) -> bool {
+    Command::new(LAUNCHCTL)
+        .args(["print", &format!("{domain}/{label}")])
+        .output()
+        .is_ok_and(|output| output.status.success())
+}
+
+/// Write the plist, installing it as root when launchd's folder refuses us.
+fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    // ~/Library/LaunchAgents does not exist on a fresh account.
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+
+    match std::fs::write(path, bytes) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => install(path, bytes),
+        Err(error) => Err(format!("{}: {error}", path.display())),
+    }
+}
+
+fn install(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let staging = std::env::temp_dir().join(format!("launchd-manager-{}.plist", std::process::id()));
+    std::fs::write(&staging, bytes).map_err(|error| error.to_string())?;
+
+    let source = staging.to_string_lossy().into_owned();
+    let destination = path.to_string_lossy().into_owned();
+    let result = shell(&quoted(
+        "/usr/bin/install",
+        &[
+            "-m",
+            "0644",
+            "-o",
+            "root",
+            "-g",
+            "wheel",
+            source.as_str(),
+            destination.as_str(),
+        ],
+    ));
+
+    let _ = std::fs::remove_file(&staging);
+    result.map(|_| ())
+}
+
+/// Split a plist into the executable and the arguments after argv[0].
+fn program_and_arguments(dict: &plist::Dictionary) -> (String, Vec<String>) {
+    let argv: Vec<String> = dict
+        .get("ProgramArguments")
+        .and_then(|value| value.as_array())
+        .map(|args| {
+            args.iter()
+                .filter_map(|arg| arg.as_string().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let program = match text(dict, "Program") {
+        given if !given.is_empty() => given,
+        _ => argv.first().cloned().unwrap_or_default(),
+    };
+
+    (program, argv.into_iter().skip(1).collect())
+}
+
+fn text(dict: &plist::Dictionary, key: &str) -> String {
+    dict.get(key)
+        .and_then(|value| value.as_string())
+        .unwrap_or_default()
+        .to_string()
+}
+
+fn flag(dict: &plist::Dictionary, key: &str) -> bool {
+    dict.get(key)
+        .and_then(|value| value.as_boolean())
+        .unwrap_or(false)
 }
 
 /// Try as the current user first; escalate only when launchd says we may not.
@@ -324,14 +625,14 @@ fn needs_root(error: &str) -> bool {
 
 /// Re-run through AppleScript so macOS shows its standard password prompt.
 fn escalate(args: &[&str]) -> Result<String, String> {
-    let command = std::iter::once(LAUNCHCTL)
-        .chain(args.iter().copied())
-        .map(shell_quote)
-        .collect::<Vec<_>>()
-        .join(" ");
+    shell(&quoted(LAUNCHCTL, args))
+}
+
+/// Run one shell command as root, prompting for the password if needed.
+fn shell(command: &str) -> Result<String, String> {
     let script = format!(
         "do shell script \"{}\" with administrator privileges",
-        apple_quote(&command)
+        apple_quote(command)
     );
 
     let output = Command::new("/usr/bin/osascript")
@@ -344,6 +645,15 @@ fn escalate(args: &[&str]) -> Result<String, String> {
     } else {
         Err(trimmed(&output.stderr))
     }
+}
+
+/// A shell command line with every word single-quoted.
+fn quoted(program: &str, args: &[&str]) -> String {
+    std::iter::once(program)
+        .chain(args.iter().copied())
+        .map(shell_quote)
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn shell_quote(word: &str) -> String {
@@ -444,17 +754,143 @@ disabled services = {
 
     #[test]
     fn quotes_a_command_for_applescript() {
-        let quoted = std::iter::once(LAUNCHCTL)
-            .chain(["bootstrap", "system", "/Library/LaunchDaemons/a b.plist"])
-            .map(shell_quote)
-            .collect::<Vec<_>>()
-            .join(" ");
+        let quoted_line = quoted(
+            LAUNCHCTL,
+            &["bootstrap", "system", "/Library/LaunchDaemons/a b.plist"],
+        );
 
         assert_eq!(
-            quoted,
+            quoted_line,
             "'/bin/launchctl' 'bootstrap' 'system' '/Library/LaunchDaemons/a b.plist'"
         );
         assert_eq!(apple_quote("a \\\"b"), "a \\\\\\\"b");
+    }
+
+    fn draft(path: &str, scope: &str, label: &str) -> Draft {
+        Draft {
+            path: path.to_string(),
+            scope: scope.to_string(),
+            label: label.to_string(),
+            program: String::new(),
+            arguments: Vec::new(),
+            working_directory: String::new(),
+            run_at_load: false,
+            keep_alive: false,
+            start_interval: None,
+            stdout_path: String::new(),
+            stderr_path: String::new(),
+        }
+    }
+
+    #[test]
+    fn new_jobs_land_in_the_chosen_folder() {
+        let (path, scope) =
+            destination(&draft("", "user-agent", "com.example.job"), "com.example.job").unwrap();
+
+        assert_eq!(scope.slug, "user-agent");
+        assert!(path.ends_with("Library/LaunchAgents/com.example.job.plist"));
+        assert!(scope.domain.starts_with("gui/"));
+
+        let (path, scope) = destination(
+            &draft("", "global-daemon", "com.example.job"),
+            "com.example.job",
+        )
+        .unwrap();
+        assert_eq!(scope.domain, "system");
+        assert_eq!(
+            path,
+            PathBuf::from("/Library/LaunchDaemons/com.example.job.plist")
+        );
+    }
+
+    #[test]
+    fn rejects_unknown_folders() {
+        assert!(destination(&draft("", "nowhere", "com.example.job"), "com.example.job").is_err());
+    }
+
+    #[test]
+    fn keeps_keys_the_form_does_not_show() {
+        let mut dict = plist::Dictionary::new();
+        set(&mut dict, "Label", plist::Value::from("com.example.old"));
+        set(&mut dict, "RunAtLoad", plist::Value::from(true));
+        set(
+            &mut dict,
+            "Sockets",
+            plist::Value::Dictionary(plist::Dictionary::new()),
+        );
+
+        let mut edited = draft("", "user-agent", "com.example.new");
+        edited.program = "/bin/echo".to_string();
+        edited.arguments = vec!["hello".to_string(), " ".to_string()];
+        patch(&mut dict, &edited, "com.example.new");
+
+        assert_eq!(text(&dict, "Label"), "com.example.new");
+        assert_eq!(text(&dict, "Program"), "/bin/echo");
+        assert!(dict.contains_key("Sockets"), "unknown keys must survive");
+        assert!(!flag(&dict, "RunAtLoad"), "unchecking clears the key");
+        assert_eq!(
+            dict.get("ProgramArguments"),
+            Some(&plist::Value::Array(vec![
+                plist::Value::from("/bin/echo"),
+                plist::Value::from("hello"),
+            ]))
+        );
+    }
+
+    #[test]
+    fn program_arguments_without_a_program_name_the_executable() {
+        let mut dict = plist::Dictionary::new();
+        set(
+            &mut dict,
+            "ProgramArguments",
+            plist::Value::Array(vec![
+                plist::Value::from("/usr/local/bin/mw"),
+                plist::Value::from("--tick"),
+            ]),
+        );
+
+        let (program, arguments) = program_and_arguments(&dict);
+
+        assert_eq!(program, "/usr/local/bin/mw");
+        assert_eq!(arguments, ["--tick"]);
+    }
+
+    #[test]
+    fn argv0_is_never_an_argument() {
+        let mut dict = plist::Dictionary::new();
+        set(&mut dict, "Program", plist::Value::from("/opt/homebrew/bin/mw"));
+        set(
+            &mut dict,
+            "ProgramArguments",
+            plist::Value::Array(vec![
+                plist::Value::from("mw"),
+                plist::Value::from("--tick"),
+            ]),
+        );
+
+        let (program, arguments) = program_and_arguments(&dict);
+
+        assert_eq!(program, "/opt/homebrew/bin/mw", "Program wins");
+        assert_eq!(arguments, ["--tick"], "argv[0] is not an argument");
+    }
+
+    #[test]
+    fn a_draft_survives_a_round_trip() {
+        let mut dict = plist::Dictionary::new();
+        let mut source = draft("", "user-agent", "com.example.job");
+        source.program = "/usr/local/bin/mw".to_string();
+        source.arguments = vec!["--tick".to_string(), "--quiet".to_string()];
+
+        patch(&mut dict, &source, "com.example.job");
+
+        let (program, arguments) = program_and_arguments(&dict);
+        assert_eq!(program, source.program);
+        assert_eq!(arguments, source.arguments);
+    }
+
+    #[test]
+    fn prefixes_owned_labels_with_the_login_name() {
+        assert_eq!(prefix_for("example"), "com.example.");
     }
 
     #[test]

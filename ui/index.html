@@ -15,6 +15,7 @@
         autocomplete="off"
         spellcheck="false"
       />
+      <button id="new" class="chip strong" title="Create a plist (⌘N)">+ New</button>
       <nav id="scopes" class="scopes"></nav>
       <span id="count" class="count"></span>
       <button id="refresh" class="chip" title="Rescan plists and launchctl">↻</button>
@@ -38,6 +39,72 @@
     </main>
 
     <footer id="message"></footer>
+
+    <div id="editor" class="overlay" hidden>
+      <form id="editor-form" class="sheet">
+        <h2 id="editor-title">New job</h2>
+        <input id="f-path" type="hidden" />
+
+        <label class="field">
+          <span>Label</span>
+          <input id="f-label" type="text" autocomplete="off" spellcheck="false" />
+        </label>
+
+        <label class="field" id="f-scope-row">
+          <span>Save in</span>
+          <select id="f-scope">
+            <option value="user-agent">~/Library/LaunchAgents — just you</option>
+            <option value="global-agent">/Library/LaunchAgents — all users</option>
+            <option value="global-daemon">/Library/LaunchDaemons — root, needs admin</option>
+          </select>
+        </label>
+
+        <label class="field">
+          <span>Program</span>
+          <input id="f-program" type="text" placeholder="/usr/local/bin/thing" spellcheck="false" />
+        </label>
+
+        <label class="field">
+          <span>Arguments</span>
+          <textarea id="f-arguments" rows="3" placeholder="one per line" spellcheck="false"></textarea>
+        </label>
+
+        <div class="field">
+          <span>Schedule</span>
+          <div class="inline-checks">
+            <label><input id="f-runatload" type="checkbox" /> run at load</label>
+            <label><input id="f-keepalive" type="checkbox" /> keep alive</label>
+            <label>
+              every
+              <input id="f-interval" type="number" min="1" placeholder="–" />
+              seconds
+            </label>
+          </div>
+        </div>
+
+        <label class="field">
+          <span>Working dir</span>
+          <input id="f-cwd" type="text" placeholder="optional" spellcheck="false" />
+        </label>
+
+        <label class="field">
+          <span>Stdout</span>
+          <input id="f-stdout" type="text" placeholder="optional, e.g. /tmp/thing.out" spellcheck="false" />
+        </label>
+
+        <label class="field">
+          <span>Stderr</span>
+          <input id="f-stderr" type="text" placeholder="optional, e.g. /tmp/thing.err" spellcheck="false" />
+        </label>
+
+        <div class="sheet-footer">
+          <span id="editor-hint" class="hint"></span>
+          <button type="button" id="editor-raw" class="ghost" hidden>Open raw</button>
+          <button type="button" id="editor-cancel" class="ghost">Cancel</button>
+          <button type="submit" class="primary">Save</button>
+        </div>
+      </form>
+    </div>
 
     <script src="main.js"></script>
   </body>

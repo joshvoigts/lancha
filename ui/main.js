@@ -1,6 +1,10 @@
 const { invoke } = window.__TAURI__.core;
 
+const byId = (id) => document.getElementById(id);
+
 const SCOPES = [
+  ["mine", "Mine"],
+  ["all", "All"],
   ["user-agent", "User Agents"],
   ["global-agent", "Global Agents"],
   ["system-agent", "System Agents"],
@@ -11,16 +15,40 @@ const SCOPES = [
 const NAMES = Object.fromEntries(SCOPES);
 
 const el = {
-  search: document.getElementById("search"),
-  scopes: document.getElementById("scopes"),
-  count: document.getElementById("count"),
-  rows: document.getElementById("rows"),
-  empty: document.getElementById("empty"),
-  message: document.getElementById("message"),
+  search: byId("search"),
+  scopes: byId("scopes"),
+  count: byId("count"),
+  rows: byId("rows"),
+  empty: byId("empty"),
+  message: byId("message"),
+  newJob: byId("new"),
+  refresh: byId("refresh"),
+};
+
+const form = {
+  root: byId("editor"),
+  element: byId("editor-form"),
+  title: byId("editor-title"),
+  hint: byId("editor-hint"),
+  path: byId("f-path"),
+  scope: byId("f-scope"),
+  scopeRow: byId("f-scope-row"),
+  label: byId("f-label"),
+  program: byId("f-program"),
+  arguments: byId("f-arguments"),
+  interval: byId("f-interval"),
+  cwd: byId("f-cwd"),
+  stdout: byId("f-stdout"),
+  stderr: byId("f-stderr"),
+  runAtLoad: byId("f-runatload"),
+  keepAlive: byId("f-keepalive"),
+  raw: byId("editor-raw"),
+  cancel: byId("editor-cancel"),
 };
 
 let jobs = []; // last scan, straight from the backend
-let scope = "all"; // selected location filter
+let ownedPrefix = ""; // e.g. "com.example." — backs the "Mine" filter
+let scope = "mine"; // selected filter; the user's own jobs by default
 let query = ""; // lowercased label filter
 let busy = false; // a launchctl command is in flight
 
@@ -33,21 +61,38 @@ function health(job) {
   return "stopped";
 }
 
+/** "Mine" is a label-prefix rule; the other chips are plist locations. */
+function inScope(job) {
+  if (scope === "all") return true;
+  if (scope === "mine") return job.label.startsWith(ownedPrefix);
+  return job.scope === scope;
+}
+
 function visible() {
-  return jobs.filter(
-    (job) => (scope === "all" || job.scope === scope) && job.label.toLowerCase().includes(query),
-  );
+  return jobs.filter((job) => inScope(job) && job.label.toLowerCase().includes(query));
 }
 
 function render() {
   for (const chip of el.scopes.children) {
     chip.classList.toggle("on", chip.dataset.scope === scope);
+    if (chip.dataset.scope === "mine" && ownedPrefix) {
+      chip.title = `${ownedPrefix}*`;
+    }
   }
 
   const shown = visible();
   el.count.textContent = `${shown.length} of ${jobs.length}`;
   el.empty.hidden = shown.length > 0;
+  el.empty.textContent = emptyMessage();
   el.rows.replaceChildren(...shown.map(row));
+}
+
+function emptyMessage() {
+  if (query) return "No jobs match this filter.";
+  if (scope === "mine") {
+    return `Nothing labelled ${ownedPrefix}* yet — press ⌘N to create one.`;
+  }
+  return "No jobs match this filter.";
 }
 
 function row(job) {
@@ -86,6 +131,7 @@ function row(job) {
     action("Restart", "kickstart -k", "restart", job, !job.loaded),
     action(job.loaded ? "Unload" : "Load", job.loaded ? "bootout" : "bootstrap", job.loaded ? "unload" : "load", job),
     action(job.disabled ? "Enable" : "Disable", "Toggle launchd's disabled override", job.disabled ? "enable" : "disable", job),
+    button("Edit", "Edit this plist", () => openEditor(job)),
   );
   tr.append(actions);
 
@@ -106,13 +152,91 @@ function cell(text, className) {
   return td;
 }
 
+function button(text, title, onClick, disabled = false) {
+  const element = document.createElement("button");
+  element.textContent = text;
+  element.title = title;
+  element.disabled = disabled || busy;
+  element.onclick = onClick;
+  return element;
+}
+
 function action(text, title, verb, job, disabled = false) {
-  const button = document.createElement("button");
-  button.textContent = text;
-  button.title = title;
-  button.disabled = disabled || busy;
-  button.onclick = () => run(verb, job);
-  return button;
+  return button(text, title, () => run(verb, job), disabled);
+}
+
+// Editor
+
+async function openEditor(job) {
+  if (!job) {
+    showDraft({
+      path: "",
+      scope: "user-agent",
+      label: ownedPrefix,
+      program: "",
+      arguments: [],
+      workingDirectory: "",
+      runAtLoad: true,
+      keepAlive: false,
+      startInterval: null,
+      stdoutPath: "",
+      stderrPath: "",
+    });
+    return;
+  }
+
+  try {
+    showDraft(await invoke("read_job", { path: job.path }));
+  } catch (error) {
+    say(`could not read ${job.label} — ${error}`, true);
+  }
+}
+
+function showDraft(draft) {
+  const editing = Boolean(draft.path);
+  form.title.textContent = editing ? "Edit job" : "New job";
+  form.path.value = draft.path;
+  form.scopeRow.hidden = editing;
+  form.raw.hidden = !editing;
+  form.label.value = draft.label;
+  form.program.value = draft.program;
+  form.arguments.value = (draft.arguments ?? []).join("\n");
+  form.interval.value = draft.startInterval ?? "";
+  form.cwd.value = draft.workingDirectory;
+  form.stdout.value = draft.stdoutPath;
+  form.stderr.value = draft.stderrPath;
+  form.runAtLoad.checked = draft.runAtLoad;
+  form.keepAlive.checked = draft.keepAlive;
+  form.hint.textContent = "";
+  form.root.hidden = false;
+
+  // Put the caret after the reverse-DNS prefix so naming is one motion.
+  form.label.focus();
+  form.label.setSelectionRange(form.label.value.length, form.label.value.length);
+}
+
+function closeEditor() {
+  form.root.hidden = true;
+}
+
+function draftFromForm() {
+  const interval = Number.parseInt(form.interval.value, 10);
+  return {
+    path: form.path.value,
+    scope: form.scope.value,
+    label: form.label.value.trim(),
+    program: form.program.value.trim(),
+    arguments: form.arguments.value
+      .split("\n")
+      .map((line) => line.trim())
+      .filter(Boolean),
+    workingDirectory: form.cwd.value.trim(),
+    runAtLoad: form.runAtLoad.checked,
+    keepAlive: form.keepAlive.checked,
+    startInterval: Number.isNaN(interval) ? null : interval,
+    stdoutPath: form.stdout.value.trim(),
+    stderrPath: form.stderr.value.trim(),
+  };
 }
 
 // Data
@@ -120,7 +244,9 @@ function action(text, title, verb, job, disabled = false) {
 async function refresh() {
   if (busy) return;
   try {
-    jobs = await invoke("list_jobs");
+    const snapshot = await invoke("list_jobs");
+    jobs = snapshot.jobs;
+    ownedPrefix = snapshot.ownedPrefix;
     render();
   } catch (error) {
     say(`scan failed — ${error}`, true);
@@ -160,7 +286,7 @@ function say(text, isError = false) {
 // Wiring
 
 function buildScopes() {
-  for (const [slug, name] of [["all", "All"], ...SCOPES]) {
+  for (const [slug, name] of SCOPES) {
     const chip = document.createElement("button");
     chip.className = "chip";
     chip.dataset.scope = slug;
@@ -178,7 +304,47 @@ el.search.addEventListener("input", () => {
   render();
 });
 
-document.getElementById("refresh").onclick = () => refresh();
+el.refresh.onclick = () => refresh();
+el.newJob.onclick = () => openEditor(null);
+form.cancel.onclick = closeEditor;
+form.root.onclick = (event) => {
+  if (event.target === form.root) closeEditor();
+};
+
+form.raw.onclick = () => {
+  // "edit" only reads the path; the label and domain are not used.
+  invoke("job_action", {
+    action: "edit",
+    path: form.path.value,
+    label: form.label.value,
+    domain: "",
+  }).catch((error) => say(String(error), true));
+  closeEditor();
+};
+
+form.element.onsubmit = async (event) => {
+  event.preventDefault();
+  busy = true;
+  try {
+    say(await invoke("save_job", { draft: draftFromForm() }));
+    closeEditor();
+  } catch (error) {
+    form.hint.textContent = String(error);
+    return;
+  } finally {
+    busy = false;
+  }
+  await refresh();
+};
+
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && !form.root.hidden) {
+    closeEditor();
+  } else if (event.key === "n" && event.metaKey && form.root.hidden) {
+    event.preventDefault();
+    openEditor(null);
+  }
+});
 
 buildScopes();
 refresh();
