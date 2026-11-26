@@ -387,6 +387,88 @@ footer.error {
   width: 64px;
 }
 
+/* Calendar triggers: one row per StartCalendarInterval entry */
+
+.calendar {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.calendar-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* `display: flex` above would otherwise win over the UA's [hidden] rule. */
+.calendar-body[hidden] {
+  display: none;
+}
+
+.calendar-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.calendar-head,
+.calendar-row {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr) 22px;
+  gap: 4px;
+  align-items: center;
+}
+
+.calendar-head {
+  color: var(--dim);
+  font-size: 10.5px;
+}
+
+.calendar-head span {
+  padding-left: 8px;
+}
+
+/* The spinners eat half of a five-up row; the keys are small numbers anyway. */
+.calendar-row input::-webkit-outer-spin-button,
+.calendar-row input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.calendar-row .remove {
+  border: none;
+  background: transparent;
+  color: var(--dim);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1;
+}
+
+.calendar-row .remove:hover {
+  color: var(--red);
+}
+
+.calendar .add {
+  align-self: flex-start;
+  padding: 2px 0;
+  border: none;
+  background: transparent;
+  color: var(--blue);
+  font: inherit;
+  font-size: 11.5px;
+}
+
+.calendar .add:hover {
+  color: var(--blue-hover);
+}
+
+.note {
+  margin: 0;
+  color: var(--dim);
+  font-size: 11px;
+}
+
 .sheet-footer {
   display: flex;
   align-items: center;

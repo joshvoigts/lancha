@@ -70,11 +70,23 @@ every 1.5 seconds while open, which is how you watch a job fail in real time.
 `com.<your login>.` so it lands in the `Mine` tab.
 
 The form covers `Label`, `Program`, `ProgramArguments`, `RunAtLoad`,
-`KeepAlive`, `StartInterval`, `WorkingDirectory`, `StandardOutPath` and
-`StandardErrorPath`. Everything else in the file — `Sockets`,
-`StartCalendarInterval`, `EnvironmentVariables`, whatever you wrote by hand — is
-read from disk and written back untouched, so editing a job in the app will not
-silently strip it. Use `Open raw` when a key you need isn't in the form.
+`KeepAlive`, `StartInterval`, `StartCalendarInterval`, `WorkingDirectory`,
+`StandardOutPath` and `StandardErrorPath`. Everything else in the file —
+`Sockets`, `EnvironmentVariables`, whatever you wrote by hand — is read from
+disk and written back untouched, so editing a job in the app will not silently
+strip it. Use `Open raw` when a key you need isn't in the form.
+
+`StartCalendarInterval` stays hidden behind a `+ Add a time` button, so a job
+with no schedule shows no calendar fields at all. Each click adds one trigger:
+five optional numbers for month, day, weekday, hour and minute, where a blank
+column matches any value. Hour 9 with minute 30 is 9:30 every day; a second row
+gives launchd an array of triggers, and removing every row takes the key out of
+the plist again. A row you clear out is ignored rather than written as `{}`
+(which launchd would read as every minute); a job already written that way
+loads as one blank row and loses that trigger when you save it. Values are
+checked against launchd's ranges before the file is written (0–59 minutes,
+0–23 hours, 1–31 days, 0–7 weekdays — Sunday is both 0 and 7 — and 1–12
+months), because an out-of-range number makes launchd silently never fire.
 
 Saving a job that launchd already has loaded boots it out and back in, so the
 change takes effect immediately. Saving a new job only writes the file; press
@@ -119,8 +131,12 @@ argument. Reading a plist back, the app takes `Program` (or `ProgramArguments[0]
 when `Program` is missing) as the executable and everything after index 0 as
 arguments, so a job round-trips unchanged.
 
+Fill in a calendar row instead of the interval and the same job gets
+`<key>StartCalendarInterval</key><dict><key>Hour</key><integer>9</integer><key>Minute</key><integer>30</integer></dict>`
+— one dictionary for one trigger, an array of dictionaries for several.
+
 Keys you need that the form doesn't show (`UserName`, `Sockets`,
-`StartCalendarInterval`, …) go in by hand — `Open raw`, edit, then `Unload` and
+`EnvironmentVariables`, …) go in by hand — `Open raw`, edit, then `Unload` and
 `Load` in the app, or just leave them alone: they survive the next save from the
 form.
 

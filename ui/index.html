@@ -83,6 +83,27 @@
           </div>
         </div>
 
+        <div class="field">
+          <span>Calendar</span>
+          <div class="calendar">
+            <div id="f-calendar-body" class="calendar-body" hidden>
+              <div class="calendar-head">
+                <span>month</span>
+                <span>day</span>
+                <span>weekday</span>
+                <span>hour</span>
+                <span>minute</span>
+                <span></span>
+              </div>
+              <div id="f-calendar" class="calendar-rows"></div>
+              <p class="note">
+                A blank column matches any value. Weekday 0 and 7 are Sunday.
+              </p>
+            </div>
+            <button type="button" id="f-calendar-add" class="add">+ Add a time</button>
+          </div>
+        </div>
+
         <label class="field">
           <span>Working dir</span>
           <input id="f-cwd" type="text" placeholder="optional" spellcheck="false" />

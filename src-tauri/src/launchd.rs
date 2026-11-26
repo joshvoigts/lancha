@@ -347,17 +347,53 @@ pub struct Draft {
     pub run_at_load: bool,
     pub keep_alive: bool,
     pub start_interval: Option<u64>,
+    /// One entry per `StartCalendarInterval` trigger; empty means "not set".
+    #[serde(default)]
+    pub calendar_interval: Vec<CalendarEntry>,
     pub stdout_path: String,
     pub stderr_path: String,
 }
 
-const MANAGED: [&str; 9] = [
+/// A single `StartCalendarInterval` trigger. A field left out matches any
+/// value, so `{ Hour: 9 }` is every day at 09:00 and `{}` is every minute — the
+/// form never writes the latter, it drops blank rows instead.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CalendarEntry {
+    pub minute: Option<u32>,
+    pub hour: Option<u32>,
+    pub day: Option<u32>,
+    /// 0 and 7 are both Sunday.
+    pub weekday: Option<u32>,
+    pub month: Option<u32>,
+}
+
+impl CalendarEntry {
+    /// Each field with its plist key and the range launchd accepts, in the
+    /// order the form shows them.
+    fn fields(&self) -> [(&'static str, Option<u32>, u32, u32); 5] {
+        [
+            ("Month", self.month, 1, 12),
+            ("Day", self.day, 1, 31),
+            ("Weekday", self.weekday, 0, 7),
+            ("Hour", self.hour, 0, 23),
+            ("Minute", self.minute, 0, 59),
+        ]
+    }
+
+    fn is_blank(&self) -> bool {
+        self.fields().iter().all(|(_, value, _, _)| value.is_none())
+    }
+}
+
+const MANAGED: [&str; 10] = [
     "Label",
     "Program",
     "ProgramArguments",
     "RunAtLoad",
     "KeepAlive",
     "StartInterval",
+    "StartCalendarInterval",
     "WorkingDirectory",
     "StandardOutPath",
     "StandardErrorPath",
@@ -387,6 +423,7 @@ pub fn read_job(path: &str) -> Result<Draft, String> {
         start_interval: dict
             .get("StartInterval")
             .and_then(|value| value.as_unsigned_integer()),
+        calendar_interval: calendar_entries(dict),
         stdout_path: text(dict, "StandardOutPath"),
         stderr_path: text(dict, "StandardErrorPath"),
     })
@@ -404,6 +441,7 @@ pub fn save_job(draft: Draft) -> Result<String, String> {
     if draft.program.trim().is_empty() {
         return Err("a job needs a program, e.g. /usr/local/bin/thing".to_string());
     }
+    check_calendar(&draft.calendar_interval)?;
 
     let (path, scope) = destination(&draft, &label)?;
     if draft.path.is_empty() && path.exists() {
@@ -485,6 +523,9 @@ fn patch(dict: &mut Dictionary, draft: &Draft, label: &str) {
     }
     if let Some(interval) = draft.start_interval.filter(|seconds| *seconds > 0) {
         set(dict, "StartInterval", Value::from(interval));
+    }
+    if let Some(value) = calendar_value(&draft.calendar_interval) {
+        set(dict, "StartCalendarInterval", value);
     }
 
     for (key, value) in [
@@ -602,6 +643,81 @@ fn flag(dict: &Dictionary, key: &str) -> bool {
     dict.get(key)
         .and_then(|value| value.as_boolean())
         .unwrap_or(false)
+}
+
+// StartCalendarInterval
+
+/// `StartCalendarInterval` is either a single dictionary or an array of them.
+fn calendar_entries(dict: &Dictionary) -> Vec<CalendarEntry> {
+    let Some(value) = dict.get("StartCalendarInterval") else {
+        return Vec::new();
+    };
+
+    let blocks: Vec<&Dictionary> = match value {
+        Value::Dictionary(block) => vec![block],
+        Value::Array(blocks) => blocks.iter().filter_map(Value::as_dictionary).collect(),
+        _ => return Vec::new(),
+    };
+
+    blocks.into_iter().map(calendar_entry).collect()
+}
+
+fn calendar_entry(block: &Dictionary) -> CalendarEntry {
+    let field = |key: &str| {
+        block
+            .get(key)
+            .and_then(|value| value.as_unsigned_integer())
+            .and_then(|value| u32::try_from(value).ok())
+    };
+
+    CalendarEntry {
+        minute: field("Minute"),
+        hour: field("Hour"),
+        day: field("Day"),
+        weekday: field("Weekday"),
+        month: field("Month"),
+    }
+}
+
+/// Write the triggers back: one as a dictionary, several as an array. Blank
+/// rows are dropped — an empty dictionary would mean "every minute".
+fn calendar_value(entries: &[CalendarEntry]) -> Option<Value> {
+    let mut blocks: Vec<Value> = entries
+        .iter()
+        .filter(|entry| !entry.is_blank())
+        .map(|entry| Value::Dictionary(calendar_block(entry)))
+        .collect();
+
+    match blocks.len() {
+        0 => None,
+        1 => blocks.pop(),
+        _ => Some(Value::Array(blocks)),
+    }
+}
+
+fn calendar_block(entry: &CalendarEntry) -> Dictionary {
+    let mut block = Dictionary::new();
+
+    for (key, value, _, _) in entry.fields() {
+        if let Some(value) = value {
+            set(&mut block, key, Value::from(u64::from(value)));
+        }
+    }
+
+    block
+}
+
+/// Catch out-of-range values here: launchd does not complain, it just never fires.
+fn check_calendar(entries: &[CalendarEntry]) -> Result<(), String> {
+    for (key, value, low, high) in entries.iter().flat_map(CalendarEntry::fields) {
+        if let Some(value) = value {
+            if !(low..=high).contains(&value) {
+                return Err(format!("{key} must be {low}–{high}, not {value}"));
+            }
+        }
+    }
+
+    Ok(())
 }
 
 // Explaining a failure
@@ -930,6 +1046,7 @@ disabled services = {
             run_at_load: false,
             keep_alive: false,
             start_interval: None,
+            calendar_interval: Vec::new(),
             stdout_path: String::new(),
             stderr_path: String::new(),
         }
@@ -1035,6 +1152,138 @@ disabled services = {
         let (program, arguments) = program_and_arguments(&dict);
         assert_eq!(program, source.program);
         assert_eq!(arguments, source.arguments);
+    }
+
+    fn calendar(minute: Option<u32>, hour: Option<u32>) -> CalendarEntry {
+        CalendarEntry {
+            minute,
+            hour,
+            ..CalendarEntry::default()
+        }
+    }
+
+    #[test]
+    fn reads_one_calendar_trigger_written_as_a_dictionary() {
+        let mut dict = Dictionary::new();
+        let mut block = Dictionary::new();
+        set(&mut block, "Minute", Value::from(30u64));
+        set(&mut block, "Hour", Value::from(9u64));
+        set(&mut dict, "StartCalendarInterval", Value::Dictionary(block));
+
+        assert_eq!(calendar_entries(&dict), [calendar(Some(30), Some(9))]);
+    }
+
+    #[test]
+    fn ignores_calendar_values_too_large_to_be_a_field() {
+        let mut dict = Dictionary::new();
+        let mut block = Dictionary::new();
+        set(&mut block, "Minute", Value::from(u64::from(u32::MAX) + 1));
+        set(&mut dict, "StartCalendarInterval", Value::Dictionary(block));
+
+        // Out of a u32's range, so it reads as unset rather than wrapping to 0.
+        assert_eq!(calendar_entries(&dict), [CalendarEntry::default()]);
+    }
+
+    #[test]
+    fn reads_several_calendar_triggers_written_as_an_array() {
+        let mut dict = Dictionary::new();
+        let mut morning = Dictionary::new();
+        set(&mut morning, "Hour", Value::from(9u64));
+        let mut evening = Dictionary::new();
+        set(&mut evening, "Hour", Value::from(21u64));
+        set(&mut evening, "Weekday", Value::from(1u64));
+        set(
+            &mut dict,
+            "StartCalendarInterval",
+            Value::Array(vec![
+                Value::Dictionary(morning),
+                Value::Dictionary(evening),
+            ]),
+        );
+
+        assert_eq!(
+            calendar_entries(&dict),
+            [
+                calendar(None, Some(9)),
+                CalendarEntry {
+                    weekday: Some(1),
+                    hour: Some(21),
+                    ..CalendarEntry::default()
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn writes_one_trigger_as_a_dictionary_and_several_as_an_array() {
+        let one = calendar_value(&[calendar(Some(0), Some(9))]).unwrap();
+        let block = one.as_dictionary().expect("one trigger is a dictionary");
+        assert_eq!(block.get("Hour").and_then(Value::as_unsigned_integer), Some(9));
+
+        let many = calendar_value(&[calendar(Some(0), Some(9)), calendar(None, Some(21))]).unwrap();
+        let blocks = many.as_array().unwrap();
+        assert_eq!(blocks.len(), 2);
+        assert_eq!(
+            blocks[1]
+                .as_dictionary()
+                .unwrap()
+                .get("Hour")
+                .and_then(Value::as_unsigned_integer),
+            Some(21)
+        );
+    }
+
+    #[test]
+    fn blank_calendar_rows_are_dropped() {
+        assert!(calendar_value(&[]).is_none());
+        assert!(
+            calendar_value(&[CalendarEntry::default()]).is_none(),
+            "an empty dictionary would fire every minute"
+        );
+    }
+
+    #[test]
+    fn clearing_the_calendar_removes_the_key() {
+        let mut dict = Dictionary::new();
+        let mut source = draft("", "user-agent", "com.example.job");
+        source.program = "/bin/echo".to_string();
+        source.calendar_interval = vec![calendar(Some(0), Some(9))];
+        patch(&mut dict, &source, "com.example.job");
+        assert!(dict.contains_key("StartCalendarInterval"));
+
+        source.calendar_interval.clear();
+        patch(&mut dict, &source, "com.example.job");
+        assert!(!dict.contains_key("StartCalendarInterval"));
+    }
+
+    #[test]
+    fn calendar_entries_survive_a_round_trip() {
+        let source = vec![
+            CalendarEntry {
+                minute: Some(15),
+                hour: Some(8),
+                weekday: Some(1),
+                ..CalendarEntry::default()
+            },
+            calendar(Some(0), Some(20)),
+        ];
+
+        let mut dict = Dictionary::new();
+        set(&mut dict, "StartCalendarInterval", calendar_value(&source).unwrap());
+
+        assert_eq!(calendar_entries(&dict), source);
+    }
+
+    #[test]
+    fn rejects_out_of_range_calendar_values() {
+        assert!(check_calendar(&[calendar(Some(60), None)]).is_err());
+        assert!(check_calendar(&[calendar(None, Some(24))]).is_err());
+        assert!(check_calendar(&[CalendarEntry { day: Some(0), ..Default::default() }]).is_err());
+        assert!(check_calendar(&[CalendarEntry { month: Some(13), ..Default::default() }]).is_err());
+
+        assert!(check_calendar(&[calendar(Some(0), Some(23))]).is_ok());
+        assert!(check_calendar(&[CalendarEntry { weekday: Some(7), ..Default::default() }]).is_ok());
+        assert!(check_calendar(&[CalendarEntry::default()]).is_ok());
     }
 
     #[test]

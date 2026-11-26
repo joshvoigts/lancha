@@ -12,6 +12,19 @@ const SCOPES = [
   ["system-daemon", "System Daemons"],
 ];
 
+/**
+ * StartCalendarInterval columns, in the order the form shows them. The ranges
+ * mirror `CalendarEntry::fields` in launchd.rs, which is what actually rejects
+ * an out-of-range value.
+ */
+const CALENDAR_FIELDS = [
+  ["month", "Month", 1, 12],
+  ["day", "Day", 1, 31],
+  ["weekday", "Weekday", 0, 7],
+  ["hour", "Hour", 0, 23],
+  ["minute", "Minute", 0, 59],
+];
+
 const NAMES = Object.fromEntries(SCOPES);
 
 const el = {
@@ -37,6 +50,9 @@ const form = {
   program: byId("f-program"),
   arguments: byId("f-arguments"),
   interval: byId("f-interval"),
+  calendarBody: byId("f-calendar-body"),
+  calendar: byId("f-calendar"),
+  calendarAdd: byId("f-calendar-add"),
   cwd: byId("f-cwd"),
   stdout: byId("f-stdout"),
   stderr: byId("f-stderr"),
@@ -193,6 +209,7 @@ async function openEditor(job) {
       runAtLoad: true,
       keepAlive: false,
       startInterval: null,
+      calendarInterval: [],
       stdoutPath: "",
       stderrPath: "",
     });
@@ -206,6 +223,37 @@ async function openEditor(job) {
   }
 }
 
+/** One StartCalendarInterval row: five optional numbers and a remove button. */
+function calendarRow(entry = {}) {
+  const row = document.createElement("div");
+  row.className = "calendar-row";
+
+  for (const [field, key, min, max] of CALENDAR_FIELDS) {
+    const input = document.createElement("input");
+    input.type = "number";
+    input.min = min;
+    input.max = max;
+    input.title = `${key} ${min}–${max} — blank matches any`;
+    input.setAttribute("aria-label", `${key} ${min}–${max}, blank matches any`);
+    input.value = entry[field] ?? "";
+    row.append(input);
+  }
+
+  const remove = document.createElement("button");
+  remove.type = "button";
+  remove.className = "remove";
+  remove.textContent = "×";
+  remove.title = "Remove this time";
+  remove.onclick = () => {
+    row.remove();
+    // No rows, no calendar: the block folds back to the "+ Add a time" button.
+    form.calendarBody.hidden = form.calendar.children.length === 0;
+  };
+  row.append(remove);
+
+  return row;
+}
+
 function showDraft(draft) {
   const editing = Boolean(draft.path);
   form.title.textContent = editing ? "Edit job" : "New job";
@@ -216,6 +264,8 @@ function showDraft(draft) {
   form.program.value = draft.program;
   form.arguments.value = (draft.arguments ?? []).join("\n");
   form.interval.value = draft.startInterval ?? "";
+  form.calendar.replaceChildren(...(draft.calendarInterval ?? []).map(calendarRow));
+  form.calendarBody.hidden = form.calendar.children.length === 0;
   form.cwd.value = draft.workingDirectory;
   form.stdout.value = draft.stdoutPath;
   form.stderr.value = draft.stderrPath;
@@ -248,9 +298,25 @@ function draftFromForm() {
     runAtLoad: form.runAtLoad.checked,
     keepAlive: form.keepAlive.checked,
     startInterval: Number.isNaN(interval) ? null : interval,
+    calendarInterval: calendarFromForm(),
     stdoutPath: form.stdout.value.trim(),
     stderrPath: form.stderr.value.trim(),
   };
+}
+
+/** Rows left entirely blank are dropped: launchd reads `{}` as "every minute". */
+function calendarFromForm() {
+  const entries = [...form.calendar.children].map((row) => {
+    const inputs = [...row.querySelectorAll("input")];
+    const entry = {};
+    CALENDAR_FIELDS.forEach(([field], index) => {
+      const value = Number.parseInt(inputs[index].value, 10);
+      if (!Number.isNaN(value)) entry[field] = value;
+    });
+    return entry;
+  });
+
+  return entries.filter((entry) => Object.keys(entry).length > 0);
 }
 
 // Inspect
@@ -371,6 +437,12 @@ el.search.addEventListener("input", () => {
 el.refresh.onclick = () => refresh();
 el.newJob.onclick = () => openEditor(null);
 form.cancel.onclick = closeEditor;
+form.calendarAdd.onclick = () => {
+  form.calendarBody.hidden = false;
+  const row = calendarRow();
+  form.calendar.append(row);
+  row.querySelector("input").focus();
+};
 form.root.onclick = (event) => {
   if (event.target === form.root) closeEditor();
 };
