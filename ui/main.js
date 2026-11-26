@@ -46,11 +46,24 @@ const form = {
   cancel: byId("editor-cancel"),
 };
 
+const log = {
+  root: byId("log"),
+  title: byId("log-title"),
+  status: byId("log-status"),
+  stderr: byId("log-stderr"),
+  stdout: byId("log-stdout"),
+  hint: byId("log-hint"),
+  close: byId("log-close"),
+};
+
 let jobs = []; // last scan, straight from the backend
 let ownedPrefix = ""; // e.g. "com.example." — backs the "Mine" filter
 let scope = "mine"; // selected filter; the user's own jobs by default
 let query = ""; // lowercased label filter
 let busy = false; // a launchctl command is in flight
+let inspected = null; // the job the log sheet is showing, if any
+let logTimer = null;
+let logBusy = false; // an inspect call is in flight
 
 // Rendering
 
@@ -131,6 +144,7 @@ function row(job) {
     action("Restart", "kickstart -k", "restart", job, !job.loaded),
     action(job.loaded ? "Unload" : "Load", job.loaded ? "bootout" : "bootstrap", job.loaded ? "unload" : "load", job),
     action(job.disabled ? "Enable" : "Disable", "Toggle launchd's disabled override", job.disabled ? "enable" : "disable", job),
+    button("Log", "Output, and what launchd says about it", () => openLog(job)),
     button("Edit", "Edit this plist", () => openEditor(job)),
   );
   tr.append(actions);
@@ -239,6 +253,56 @@ function draftFromForm() {
   };
 }
 
+// Inspect
+
+async function openLog(job) {
+  inspected = job;
+  clearInterval(logTimer);
+  log.title.textContent = job.label;
+  log.hint.textContent = "";
+  log.status.textContent = "…";
+  log.stderr.textContent = "…";
+  log.stdout.textContent = "…";
+  log.root.hidden = false;
+
+  await refreshLog();
+  logTimer = setInterval(refreshLog, 1500);
+}
+
+async function refreshLog() {
+  const job = inspected;
+  if (!job || logBusy) return;
+  logBusy = true;
+  try {
+    const view = await invoke("inspect", {
+      path: job.path,
+      label: job.label,
+      domain: job.domain,
+    });
+    if (inspected !== job) return; // the sheet moved on while we were waiting
+    log.hint.textContent = "";
+    log.status.textContent =
+      view.status || "launchd has no record of this job — it is not loaded.";
+    log.stderr.textContent = logBody(view.stderr);
+    log.stdout.textContent = logBody(view.stdout);
+  } catch (error) {
+    if (inspected === job) log.hint.textContent = String(error);
+  } finally {
+    logBusy = false;
+  }
+}
+
+function logBody(text) {
+  if (text === null) return "no log file set for this job";
+  return text || "(empty)";
+}
+
+function closeLog() {
+  inspected = null;
+  clearInterval(logTimer);
+  log.root.hidden = true;
+}
+
 // Data
 
 async function refresh() {
@@ -310,6 +374,10 @@ form.cancel.onclick = closeEditor;
 form.root.onclick = (event) => {
   if (event.target === form.root) closeEditor();
 };
+log.close.onclick = closeLog;
+log.root.onclick = (event) => {
+  if (event.target === log.root) closeLog();
+};
 
 form.raw.onclick = () => {
   // "edit" only reads the path; the label and domain are not used.
@@ -338,9 +406,16 @@ form.element.onsubmit = async (event) => {
 };
 
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && !form.root.hidden) {
+  if (event.key === "Escape" && !log.root.hidden) {
+    closeLog();
+  } else if (event.key === "Escape" && !form.root.hidden) {
     closeEditor();
-  } else if (event.key === "n" && event.metaKey && form.root.hidden) {
+  } else if (
+    event.key === "n" &&
+    event.metaKey &&
+    form.root.hidden &&
+    log.root.hidden
+  ) {
     event.preventDefault();
     openEditor(null);
   }

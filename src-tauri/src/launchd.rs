@@ -10,7 +10,8 @@
 use plist::{Dictionary, Value};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
-use std::io::ErrorKind;
+use std::fs::File;
+use std::io::{ErrorKind, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::LazyLock;
@@ -444,10 +445,13 @@ pub fn save_job(draft: Draft) -> Result<String, String> {
             &["bootstrap", scope.domain.as_str(), location.as_str()],
             true,
         )?;
-        return Ok(format!("saved and reloaded {}", path.display()));
+        return Ok(with_warning(
+            format!("saved and reloaded {}", path.display()),
+            &draft,
+        ));
     }
 
-    Ok(format!("saved {}", path.display()))
+    Ok(with_warning(format!("saved {}", path.display()), &draft))
 }
 
 /// Overwrite the keys the form owns, leaving the rest of the dictionary alone.
@@ -598,6 +602,146 @@ fn flag(dict: &Dictionary, key: &str) -> bool {
     dict.get(key)
         .and_then(|value| value.as_boolean())
         .unwrap_or(false)
+}
+
+// Explaining a failure
+
+/// What the inspect sheet shows: where launchd stands, and what the job printed.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Inspection {
+    /// A few `launchctl print` lines — `state` and `last exit code` live here.
+    pub status: String,
+    /// `None` when the plist does not point at a file.
+    pub stderr: Option<String>,
+    pub stdout: Option<String>,
+}
+
+/// Best effort: a missing log or a job launchd has never heard of is not an
+/// error, it is information.
+pub fn inspect(path: &str, label: &str, domain: &str) -> Inspection {
+    let dict = Value::from_file(path)
+        .ok()
+        .and_then(|value| value.into_dictionary())
+        .unwrap_or_default();
+
+    Inspection {
+        status: print_summary(domain, label),
+        stderr: log_for(&dict, "StandardErrorPath"),
+        stdout: log_for(&dict, "StandardOutPath"),
+    }
+}
+
+fn log_for(dict: &Dictionary, key: &str) -> Option<String> {
+    let path = text(dict, key);
+    (!path.is_empty()).then(|| tail(&path, 60))
+}
+
+/// launchd inherits none of your privacy grants, so a program — or a script it
+/// is handed, or the log it writes — living in a cloud folder or a TCC-protected
+/// folder fails with `Operation not permitted`. Symlinks are resolved first:
+/// `~/bin` is very often a link into Dropbox.
+fn access_warning(draft: &Draft) -> Option<&'static str> {
+    let home = std::env::var("HOME").unwrap_or_default();
+
+    std::iter::once(draft.program.trim())
+        .chain(draft.arguments.iter().map(|argument| argument.trim()))
+        .chain([
+            draft.working_directory.trim(),
+            draft.stdout_path.trim(),
+            draft.stderr_path.trim(),
+        ])
+        .filter(|path| path.contains('/'))
+        .find_map(|path| protected(path, &home))
+}
+
+/// The folder a path resolves into, if launchd cannot read it.
+fn protected(path: &str, home: &str) -> Option<&'static str> {
+    let resolved = std::fs::canonicalize(path)
+        .map(|real| real.to_string_lossy().into_owned())
+        .unwrap_or_else(|_| path.to_string());
+
+    if resolved.contains("/Library/CloudStorage/")
+        || resolved.contains("/Library/Mobile Documents/")
+    {
+        return Some("launchd cannot access cloud folders without Full Disk Access");
+    }
+    for folder in ["Desktop", "Documents", "Downloads"] {
+        if resolved.starts_with(&format!("{home}/{folder}/")) {
+            return Some(
+                "launchd cannot access Desktop/Documents/Downloads without Full Disk Access",
+            );
+        }
+    }
+    None
+}
+
+fn with_warning(message: String, draft: &Draft) -> String {
+    match access_warning(draft) {
+        Some(warning) => format!("{message} — heads up: {warning}"),
+        None => message,
+    }
+}
+
+/// The handful of `launchctl print` lines that answer "why did it fail".
+fn print_summary(domain: &str, label: &str) -> String {
+    let service = format!("{domain}/{label}");
+    let Ok(output) = Command::new(LAUNCHCTL)
+        .args(["print", service.as_str()])
+        .output()
+    else {
+        return String::new();
+    };
+
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter(|line| {
+            let line = line.trim_start();
+            ["state =", "runs =", "last exit", "program =", "path =", "pid ="]
+                .iter()
+                .any(|key| line.starts_with(key))
+        })
+        .map(|line| line.trim().to_string())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The last `lines` lines of a file, without slurping a gigabyte of log.
+fn tail(path: &str, lines: usize) -> String {
+    const WINDOW: u64 = 512 * 1024;
+
+    if path.is_empty() {
+        return String::new();
+    }
+    let Ok(mut file) = File::open(path) else {
+        return String::new();
+    };
+    let Ok(metadata) = file.metadata() else {
+        return String::new();
+    };
+    // A FIFO would block forever and a device like /dev/zero never reaches EOF.
+    if !metadata.is_file() {
+        return String::new();
+    }
+
+    let length = metadata.len();
+    if length > WINDOW {
+        let _ = file.seek(SeekFrom::End(-(WINDOW as i64)));
+    }
+
+    let mut bytes = Vec::new();
+    let _ = file.read_to_end(&mut bytes);
+    let mut content = String::from_utf8_lossy(&bytes).into_owned();
+
+    if length > WINDOW {
+        // The seek probably landed mid-line; drop what is left of it.
+        if let Some(newline) = content.find('\n') {
+            content.drain(..=newline);
+        }
+    }
+
+    let all: Vec<&str> = content.lines().collect();
+    all[all.len().saturating_sub(lines)..].join("\n")
 }
 
 /// Try as the current user first; escalate only when launchd says we may not.
@@ -891,6 +1035,73 @@ disabled services = {
         let (program, arguments) = program_and_arguments(&dict);
         assert_eq!(program, source.program);
         assert_eq!(arguments, source.arguments);
+    }
+
+    #[test]
+    fn tail_reads_the_end_of_a_file() {
+        let path = std::env::temp_dir().join(format!(
+            "launchd-manager-tail-{}.log",
+            std::process::id()
+        ));
+        std::fs::write(&path, "one\ntwo\nthree\n").unwrap();
+        let name = path.to_string_lossy().into_owned();
+
+        assert_eq!(tail(&name, 2), "two\nthree");
+        assert_eq!(tail(&name, 10), "one\ntwo\nthree");
+        assert_eq!(tail("", 5), "");
+        assert_eq!(tail("/nonexistent/launchd-manager.log", 5), "");
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn tail_drops_the_partial_first_line_of_a_big_file() {
+        let path = std::env::temp_dir().join(format!(
+            "launchd-manager-tail-big-{}.log",
+            std::process::id()
+        ));
+        // Well past the 512 KB window, so the seek lands mid-line.
+        let mut content = String::new();
+        for index in 0..8000 {
+            content.push_str(&format!("{index:06} {}\n", "x".repeat(80)));
+        }
+        std::fs::write(&path, &content).unwrap();
+        let name = path.to_string_lossy().into_owned();
+
+        let text = tail(&name, 2);
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 2);
+        assert!(lines[0].starts_with("007998 "), "a whole line, not a tail end");
+        assert!(lines[1].starts_with("007999 "));
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn warns_about_folders_launchd_cannot_read() {
+        let home = "/Users/example";
+        assert!(protected("/Users/example/Desktop/job.sh", home).is_some());
+        assert!(protected("/Users/example/Documents/scripts/job.sh", home).is_some());
+        assert!(protected("/Users/example/Downloads/job.sh", home).is_some());
+        assert!(protected("/Users/example/Library/CloudStorage/Dropbox/job.sh", home).is_some());
+        assert!(protected("/Users/example/Library/Mobile Documents/job.sh", home).is_some());
+        assert!(protected("/Users/example/Library/LaunchAgents/job.plist", home).is_none());
+        assert!(protected("/usr/local/bin/job.sh", home).is_none());
+    }
+
+    #[test]
+    fn checks_arguments_and_log_paths_not_just_the_program() {
+        let mut job = draft("", "user-agent", "com.example.job");
+        job.program = "/bin/sh".to_string();
+        job.arguments = vec![
+            "-c".to_string(),
+            "/Users/x/Library/CloudStorage/Dropbox/job.sh".to_string(),
+        ];
+        assert!(access_warning(&job).is_some(), "a script in argv counts");
+
+        job.arguments.clear();
+        job.stdout_path = "/Users/x/Library/CloudStorage/Dropbox/job.log".to_string();
+        assert!(access_warning(&job).is_some(), "log paths count too");
     }
 
     #[test]

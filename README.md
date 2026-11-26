@@ -4,7 +4,7 @@ A deliberately small front end for `launchd`: one table of every LaunchAgent and
 LaunchDaemon on the machine, a live status dot, and the handful of `launchctl`
 verbs that matter. No editor, no plist builder — browse, start, stop, reload.
 
-The UI is plain HTML/CSS/JS with no bundler, and the backend is ~350 lines of
+The UI is plain HTML/CSS/JS with no bundler, and the backend is ~800 lines of
 Rust that shells out to `launchctl`. There is no state to get out of sync: every
 scan re-reads the plist directories and re-asks `launchctl`, so what you see is
 what the system currently reports.
@@ -51,9 +51,16 @@ not loaded.
 | Stop | `kill SIGTERM <domain>/<label>` |
 | Restart | `kickstart -k <domain>/<label>` |
 | Enable / Disable | `enable` / `disable <domain>/<label>` |
+| Log | `launchctl print <domain>/<label>` plus the tail of the job's stdout/stderr |
 | Edit | opens the plist in the form below |
 
 Clicking a job's label reveals the plist in Finder.
+
+**Log** opens a sheet with the handful of `launchctl print` lines that answer
+"why did it fail" — `state`, `runs`, `last exit code`, `pid` — and the last 60
+lines of the job's `StandardOutPath` and `StandardErrorPath`. The log paths are
+re-read from the plist each time, so the sheet follows an edit, and it refreshes
+every 1.5 seconds while open, which is how you watch a job fail in real time.
 
 ## Adding or editing a job
 
@@ -122,6 +129,52 @@ answers "operation not permitted" the command is retried through `osascript` so
 macOS shows its normal password prompt. Only privilege errors escalate — other
 failures are reported in the footer as-is.
 
+## Trying it out
+
+`examples/heartbeat.sh` is a test job with no side effects: one timestamped line
+per run, then a three second nap so the PID column has something to show.
+
+```sh
+mkdir -p ~/.local/bin
+install -m 755 examples/heartbeat.sh ~/.local/bin/heartbeat.sh
+```
+
+Copy it out of this folder first. launchd inherits none of your privacy grants,
+so a job whose program lives in `~/Desktop`, `~/Documents`, `~/Downloads`, or in
+a cloud folder — `~/Library/CloudStorage/...` for Dropbox and OneDrive,
+`~/Library/Mobile Documents` for iCloud Drive — dies with `Operation not
+permitted` and exit code 126, before it ever runs a line. Watch for symlinks: a
+`~/bin` that points into Dropbox counts as Dropbox, and `ls -l ~/bin` is the
+quickest way to find out.
+
+Then `+ New`:
+
+| Field | Value |
+| --- | --- |
+| Label | `com.example.heartbeat` |
+| Program | `/Users/you/.local/bin/heartbeat.sh` |
+| Schedule | run at load, every 60 seconds |
+| Stdout | `/tmp/com.example.heartbeat.log` |
+
+Save, press `Load`, then `tail -f /tmp/com.example.heartbeat.log`. Each tick
+turns the dot green and fills in a PID for the three seconds the script runs;
+the table rescans every three seconds, so you may need to watch a tick or two.
+
+Three more states worth seeing:
+
+- **failed** — put `exit 3` at the end of the script; the dot goes red and the
+  Exit column shows `3`.
+- **keep alive** — tick "keep alive"; `Stop` stops sticking, because launchd
+  restarts the job about ten seconds later.
+- **a real daemon** — the same script with "Save in" set to
+  `/Library/LaunchDaemons`; `Load` costs one password prompt and the job then
+  runs as root.
+
+If you would rather have a notification than a log line, `osascript -e 'display
+notification "tick" with title "Heartbeat"'` works from a user agent — give it a
+generous interval, or no interval at all (just "run at load") so it only fires
+when you press `Load`.
+
 ## Notes
 
 - macOS only; paths and domains are hard-coded.
@@ -140,9 +193,10 @@ failures are reported in the footer as-is.
 ## Layout
 
 ```
+examples/heartbeat.sh     the test job from "Trying it out"
 ui/                       static frontend (index.html, main.js, style.css)
 src-tauri/src/main.rs     entry point and the platform gate
-src-tauri/src/app.rs      the Tauri window and its four commands (macOS only)
+src-tauri/src/app.rs      the Tauri window and its five commands (macOS only)
 src-tauri/src/launchd.rs  scanning, launchctl, plist read/write, tests
 src-tauri/build.rs        draws the placeholder icon, runs tauri-build
 ```

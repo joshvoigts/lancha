@@ -107,6 +107,21 @@
       </form>
     </div>
 
+    <div id="log" class="overlay" hidden>
+      <div class="sheet wide">
+        <h2 id="log-title">Job</h2>
+        <pre id="log-status" class="mono"></pre>
+        <h3>Stderr</h3>
+        <pre id="log-stderr" class="mono"></pre>
+        <h3>Stdout</h3>
+        <pre id="log-stdout" class="mono"></pre>
+        <div class="sheet-footer">
+          <span id="log-hint" class="hint"></span>
+          <button type="button" id="log-close" class="ghost">Close</button>
+        </div>
+      </div>
+    </div>
+
     <script src="main.js"></script>
   </body>
 </html>
