@@ -2,15 +2,26 @@ const { invoke } = window.__TAURI__.core;
 
 const byId = (id) => document.getElementById(id);
 
+/**
+ * The filter bar. "Mine" and "All" are rules; the rest name a plist directory
+ * tree, so "Global" covers /Library/LaunchAgents and /Library/LaunchDaemons.
+ */
 const SCOPES = [
   ["mine", "Mine"],
   ["all", "All"],
   ["user-agent", "User Agents"],
-  ["global-agent", "Global Agents"],
-  ["system-agent", "System Agents"],
-  ["global-daemon", "Global Daemons"],
-  ["system-daemon", "System Daemons"],
+  ["global", "Global"],
+  ["system", "System"],
 ];
+
+/** What the Location column calls each plist directory. */
+const LOCATIONS = {
+  "user-agent": "User Agents",
+  "global-agent": "Global Agents",
+  "global-daemon": "Global Daemons",
+  "system-agent": "System Agents",
+  "system-daemon": "System Daemons",
+};
 
 /**
  * StartCalendarInterval columns, in the order the form shows them. The ranges
@@ -24,8 +35,6 @@ const CALENDAR_FIELDS = [
   ["hour", "Hour", 0, 23],
   ["minute", "Minute", 0, 59],
 ];
-
-const NAMES = Object.fromEntries(SCOPES);
 
 const el = {
   search: byId("search"),
@@ -90,11 +99,15 @@ function health(job) {
   return "stopped";
 }
 
-/** "Mine" is a label-prefix rule; the other chips are plist locations. */
+/**
+ * "Mine" is a label-prefix rule and "All" is everything; the rest are
+ * locations. A chip named "global" covers "global-agent" and "global-daemon"
+ * alike, so the chip slug is just the common prefix of its plist scopes.
+ */
 function inScope(job) {
   if (scope === "all") return true;
   if (scope === "mine") return job.label.startsWith(ownedPrefix);
-  return job.scope === scope;
+  return job.scope === scope || job.scope.startsWith(`${scope}-`);
 }
 
 function visible() {
@@ -148,7 +161,7 @@ function row(job) {
   }
   tr.append(name);
 
-  tr.append(cell(NAMES[job.scope] ?? job.scope, "where"));
+  tr.append(cell(LOCATIONS[job.scope] ?? job.scope, "where"));
   tr.append(cell(job.pid ?? "–", "num"));
   tr.append(cell(job.loaded ? (job.lastExit ?? 0) : "–", "num"));
 
