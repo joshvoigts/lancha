@@ -192,7 +192,10 @@ function emptyMessage() {
 function row(job) {
   const state = health(job);
   const tr = document.createElement("tr");
-  tr.className = state;
+  // Health is the dot's one colour language; `disabled` is a separate axis — a
+  // job can be loaded and disabled at the same time — so it rides on the name
+  // instead, where it costs the label no width.
+  tr.className = job.disabled ? `${state} disabled` : state;
   // The row opens the job; only its buttons act on it directly.
   tr.onclick = (event) => {
     if (event.target.closest("button, td.actions")) return;
@@ -211,13 +214,6 @@ function row(job) {
   text.className = "name";
   text.textContent = job.label;
   name.append(text);
-  if (job.disabled) {
-    const badge = document.createElement("span");
-    badge.className = "badge";
-    badge.textContent = "disabled";
-    badge.title = "Disabled in launchd's overrides database";
-    text.append(badge);
-  }
   tr.append(name);
 
   tr.append(cell(LOCATIONS[job.scope] ?? job.scope, "where"));

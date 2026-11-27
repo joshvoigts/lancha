@@ -11,10 +11,6 @@
     <header>
       <button id="new" class="chip strong" title="Create a plist (⌘N)">+ New</button>
       <nav id="scopes" class="scopes"></nav>
-      <div class="scan">
-        <span id="count" class="count"></span>
-        <button id="refresh" class="chip" title="Rescan plists and launchctl">↻</button>
-      </div>
     </header>
 
     <main>
@@ -43,6 +39,8 @@
         spellcheck="false"
       />
       <span id="message"></span>
+      <span id="count" class="count"></span>
+      <button id="refresh" class="chip" title="Rescan plists and launchctl">↻</button>
     </footer>
 
     <div id="editor" class="overlay" hidden>

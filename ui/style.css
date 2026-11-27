@@ -16,7 +16,6 @@
   --orange: #ff9500;
   --red: #ff3b30;
   --hover: rgb(0 0 0 / 4%);
-  --badge: rgb(0 0 0 / 6%);
   --dot-off: #c2c2c8;
   --glow: rgb(52 199 89 / 18%);
   --accent-weak: rgb(0 122 255 / 12%);
@@ -40,7 +39,6 @@
     --orange: #ff9f0a;
     --red: #ff453a;
     --hover: rgb(255 255 255 / 4%);
-    --badge: rgb(255 255 255 / 8%);
     --dot-off: #5a5a60;
     --glow: rgb(48 209 88 / 15%);
     --accent-weak: rgb(10 132 255 / 18%);
@@ -54,9 +52,16 @@
   box-sizing: border-box;
 }
 
+/* The window itself never scrolls — `main` owns the only scrollbar. Locking the
+   root also keeps WebKit from rubber-banding the whole page: the bounce pulls
+   the content up and reveals the webview's own white backdrop under the footer,
+   which looks like a torn seam in dark mode. `overscroll-behavior` is what
+   actually stops it; `overflow: hidden` just guarantees a zero scroll range. */
 html,
 body {
   height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
 }
 
 body {
@@ -73,8 +78,9 @@ body {
 
 /* Toolbar */
 
-/* Three tracks — New, the chips, the scan controls — with equal shares either
-   side of the chips, so a wider count cannot nudge them off centre. */
+/* Two visible items — New and the chips — but three tracks. The empty third
+   track is the same width as the first, so the chips stay centred in the window
+   instead of drifting to sit midway between the two things that are there. */
 header {
   display: grid;
   grid-template-columns: 1fr auto 1fr;
@@ -99,13 +105,8 @@ header {
   justify-self: center;
 }
 
-.scan {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  justify-self: end;
-}
-
+/* The count and refresh sit at the right end of the footer, where the message's
+   `flex: 1` pushes them. */
 .count {
   color: var(--dim);
   font-variant-numeric: tabular-nums;
@@ -148,6 +149,7 @@ header {
 main {
   flex: 1;
   overflow: auto;
+  overscroll-behavior: none;
 }
 
 table {
@@ -221,6 +223,19 @@ td.label:hover {
   color: var(--blue);
 }
 
+/* Disabled is not another health state — launchd can hold a job loaded and
+   disabled at once — so it cannot ride on the dot's colour. It rides on the
+   name instead: dimmed to match the other passive columns, which costs the
+   label no width where the old badge did. Hover still turns it blue, so the
+   row keeps its click affordance. */
+tr.disabled .name {
+  color: var(--dim);
+}
+
+tr.disabled td.label:hover .name {
+  color: var(--blue);
+}
+
 /* The buttons are pinned to the right edge so they stay reachable when the
    table is wider than the window; whatever slides underneath is the price. */
 thead th.actions,
@@ -262,17 +277,6 @@ td.actions {
 
 .dot.stopped {
   background: var(--dot-off);
-}
-
-.badge {
-  margin-left: 8px;
-  padding: 0 6px;
-  border-radius: 999px;
-  background: var(--badge);
-  color: var(--dim);
-  font-size: 10.5px;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
 }
 
 /* Row buttons */
@@ -357,7 +361,7 @@ footer {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 8px;
+  padding: 8px 24px;
   background: var(--scrim);
 }
 
@@ -370,6 +374,7 @@ footer {
   max-width: 540px;
   max-height: 100%;
   overflow: auto;
+  overscroll-behavior: contain;
   padding: 18px 20px 14px;
   border: 1px solid var(--line);
   border-radius: 12px;
