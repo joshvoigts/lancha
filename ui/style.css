@@ -325,9 +325,12 @@ footer.error {
 
 /* Job editor */
 
+/* Above the sticky table header, which carries `z-index: 1`; the two overlays
+   stack in DOM order on top of each other. */
 .overlay {
   position: fixed;
   inset: 0;
+  z-index: 10;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -503,12 +506,17 @@ footer.error {
 .sheet-footer {
   display: flex;
   flex-wrap: wrap;
-  justify-content: flex-end;
   align-items: center;
   gap: 8px;
   margin-top: 14px;
   padding-top: 12px;
   border-top: 1px solid var(--line);
+}
+
+/* The file verbs sit on the left; the dismiss button takes the right edge. */
+#editor-cancel,
+#log-close {
+  margin-left: auto;
 }
 
 /* An error gets the whole line above the buttons rather than squeezing them. */
