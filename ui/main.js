@@ -92,6 +92,11 @@ let inspected = null; // the job the log sheet is showing, if any
 let logTimer = null;
 let logBusy = false; // an inspect call is in flight
 
+/** Row elements by job path, with the signature each was built from. Rebuilding
+ *  the table wholesale every three seconds would throw away whatever the
+ *  inspector has selected, so a row is only replaced when its job changed. */
+const rowCache = new Map();
+
 // Rendering
 
 /** Everything the UI knows about a job is derived from this one string. */
@@ -116,6 +121,11 @@ function visible() {
   return jobs.filter((job) => inScope(job) && job.label.toLowerCase().includes(query));
 }
 
+/** Assigning `textContent` swaps in a fresh text node; skip it if nothing moved. */
+function setText(element, text) {
+  if (element.textContent !== text) element.textContent = text;
+}
+
 function render() {
   for (const chip of el.scopes.children) {
     chip.classList.toggle("on", chip.dataset.scope === scope);
@@ -125,10 +135,50 @@ function render() {
   }
 
   const shown = visible();
-  el.count.textContent = `${shown.length} of ${jobs.length}`;
+  setText(el.count, `${shown.length} of ${jobs.length}`);
   el.empty.hidden = shown.length > 0;
-  el.empty.textContent = emptyMessage();
-  el.rows.replaceChildren(...shown.map(row));
+  setText(el.empty, emptyMessage());
+
+  // Reuse the row a job already has unless it was built from a different
+  // signature, then drop the leftovers and put the rest in order.
+  const next = shown.map((job) => {
+    const signature = rowSignature(job);
+    const known = rowCache.get(job.path);
+    const element =
+      known && known.signature === signature ? known.element : row(job);
+    rowCache.set(job.path, { signature, element });
+    return element;
+  });
+
+  const wanted = new Set(next);
+  for (const child of [...el.rows.children]) {
+    if (!wanted.has(child)) child.remove();
+  }
+
+  let cursor = el.rows.firstElementChild;
+  for (const element of next) {
+    if (element === cursor) cursor = cursor.nextElementSibling;
+    else el.rows.insertBefore(element, cursor);
+  }
+
+  const live = new Set(jobs.map((job) => job.path));
+  for (const path of rowCache.keys()) {
+    if (!live.has(path)) rowCache.delete(path);
+  }
+}
+
+/** Everything `row()` draws, so a change here means the row has to be rebuilt. */
+function rowSignature(job) {
+  return [
+    busy,
+    health(job),
+    job.label,
+    job.disabled,
+    job.scope,
+    job.pid,
+    job.loaded,
+    job.lastExit,
+  ].join("\u0000");
 }
 
 function emptyMessage() {
