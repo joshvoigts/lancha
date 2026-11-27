@@ -11,9 +11,9 @@
     "windows": [
       {
         "title": "Launchd Manager",
-        "width": 1080,
-        "height": 720,
-        "minWidth": 720,
+        "width": 540,
+        "height": 360,
+        "minWidth": 540,
         "minHeight": 360
       }
     ],

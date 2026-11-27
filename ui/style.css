@@ -100,10 +100,12 @@ header {
   border-color: var(--blue);
 }
 
+/* Full-width basis so the scope chips always wrap onto a row of their own. */
 .scopes {
   display: flex;
   gap: 4px;
   flex-wrap: wrap;
+  flex-basis: 100%;
 }
 
 .count {
