@@ -176,6 +176,11 @@ tbody td {
   white-space: nowrap;
 }
 
+/* The whole row opens the job, so the whole row is a target. */
+tbody tr {
+  cursor: pointer;
+}
+
 tbody tr:hover {
   background: var(--hover);
 }
@@ -199,7 +204,6 @@ td.num {
 td.label {
   max-width: 420px;
   overflow: hidden;
-  cursor: pointer;
 }
 
 /* Job is the first column to give up space: `break-all` drops its min-content
@@ -498,6 +502,8 @@ footer.error {
 
 .sheet-footer {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   align-items: center;
   gap: 8px;
   margin-top: 14px;
@@ -505,12 +511,17 @@ footer.error {
   border-top: 1px solid var(--line);
 }
 
+/* An error gets the whole line above the buttons rather than squeezing them. */
 .hint {
-  flex: 1;
+  flex: 1 1 100%;
   color: var(--red);
   font-size: 11.5px;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.hint:empty {
+  display: none;
 }
 
 .sheet-footer button {

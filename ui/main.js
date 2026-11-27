@@ -67,6 +67,8 @@ const form = {
   stderr: byId("f-stderr"),
   runAtLoad: byId("f-runatload"),
   keepAlive: byId("f-keepalive"),
+  log: byId("editor-log"),
+  reveal: byId("editor-reveal"),
   raw: byId("editor-raw"),
   cancel: byId("editor-cancel"),
 };
@@ -141,6 +143,11 @@ function row(job) {
   const state = health(job);
   const tr = document.createElement("tr");
   tr.className = state;
+  // The row opens the job; only its buttons act on it directly.
+  tr.onclick = (event) => {
+    if (event.target.closest("button, td.actions")) return;
+    openEditor(job);
+  };
 
   const dot = document.createElement("td");
   dot.className = "status";
@@ -149,8 +156,7 @@ function row(job) {
 
   const name = document.createElement("td");
   name.className = "label";
-  name.title = `${job.path}\n(click to reveal in Finder)`;
-  name.onclick = () => run("reveal", job, false);
+  name.title = `${job.path}\n(click to edit)`;
   const text = document.createElement("span");
   text.className = "name";
   text.textContent = job.label;
@@ -176,8 +182,6 @@ function row(job) {
     action("Restart", "kickstart -k", "restart", job, !job.loaded),
     action(job.loaded ? "Unload" : "Load", job.loaded ? "bootout" : "bootstrap", job.loaded ? "unload" : "load", job),
     action(job.disabled ? "Enable" : "Disable", "Toggle launchd's disabled override", job.disabled ? "enable" : "disable", job),
-    button("Log", "Output, and what launchd says about it", () => openLog(job)),
-    button("Edit", "Edit this plist", () => openEditor(job)),
   );
   tr.append(actions);
 
@@ -275,7 +279,8 @@ function showDraft(draft) {
   form.title.textContent = editing ? "Edit job" : "New job";
   form.path.value = draft.path;
   form.scopeRow.hidden = editing;
-  form.raw.hidden = !editing;
+  // The file verbs only make sense once there is a file on disk.
+  for (const control of [form.log, form.reveal, form.raw]) control.hidden = !editing;
   form.label.value = draft.label;
   form.program.value = draft.program;
   form.arguments.value = (draft.arguments ?? []).join("\n");
@@ -467,14 +472,27 @@ log.root.onclick = (event) => {
   if (event.target === log.root) closeLog();
 };
 
-form.raw.onclick = () => {
-  // "edit" only reads the path; the label and domain are not used.
+/** `edit` and `reveal` are `/usr/bin/open` verbs: only the path matters. */
+function openPath(verb) {
   invoke("job_action", {
-    action: "edit",
+    action: verb,
     path: form.path.value,
     label: form.label.value,
     domain: "",
   }).catch((error) => say(String(error), true));
+}
+
+form.log.onclick = () => {
+  // The log needs the domain, which only the last scan knows.
+  const job = jobs.find((candidate) => candidate.path === form.path.value);
+  if (job) openLog(job);
+  else say("that job is not in the list any more — press ↻", true);
+};
+
+form.reveal.onclick = () => openPath("reveal");
+
+form.raw.onclick = () => {
+  openPath("edit");
   closeEditor();
 };
 

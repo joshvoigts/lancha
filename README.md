@@ -25,17 +25,15 @@ To get hot reload instead, install the CLI once with `cargo install tauri-cli`, 
 
 **Status dots** are derived from that state, not stored: green = running, orange = loaded but idle, red = loaded and failed (nonzero last exit), grey = not loaded.
 
-| Button | `launchctl` call |
+| Row button | `launchctl` call |
 | --- | --- |
 | Load / Unload | `bootstrap <domain> <plist>` / `bootout <domain> <plist>` |
 | Start | `kickstart <domain>/<label>` |
 | Stop | `kill SIGTERM <domain>/<label>` |
 | Restart | `kickstart -k <domain>/<label>` |
 | Enable / Disable | `enable` / `disable <domain>/<label>` |
-| Log | `launchctl print <domain>/<label>` plus the tail of the job's stdout/stderr |
-| Edit | opens the plist in the form below |
 
-Clicking a job’s label reveals the plist in Finder.
+Clicking anywhere else on a row opens that job in the form below. The form’s footer carries the file verbs: `Log` (see below), `Show in Finder` (`open -R <plist>`), and `Open raw`, which opens the plist in whatever app owns `.plist` files so you can edit keys the form does not cover.
 
 **Log** opens a sheet with the handful of `launchctl print` lines that answer “why did it fail” — `state`, `runs`, `last exit code`, `pid` — and the last 60 lines of the job’s `StandardOutPath` and `StandardErrorPath`. The log paths are re-read from the plist each time, so the sheet follows an edit, and it refreshes every 1.5 seconds while open, which is how you watch a job fail in real time.
 
