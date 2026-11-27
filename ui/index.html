@@ -9,17 +9,10 @@
   </head>
   <body>
     <header>
-      <input
-        id="search"
-        type="search"
-        placeholder="Filter by label…"
-        autocomplete="off"
-        spellcheck="false"
-      />
       <button id="new" class="chip strong" title="Create a plist (⌘N)">+ New</button>
+      <nav id="scopes" class="scopes"></nav>
       <span id="count" class="count"></span>
       <button id="refresh" class="chip" title="Rescan plists and launchctl">↻</button>
-      <nav id="scopes" class="scopes"></nav>
     </header>
 
     <main>
@@ -39,7 +32,16 @@
       <p id="empty" class="empty" hidden>No jobs match this filter.</p>
     </main>
 
-    <footer id="message"></footer>
+    <footer>
+      <input
+        id="search"
+        type="search"
+        placeholder="Filter by label…"
+        autocomplete="off"
+        spellcheck="false"
+      />
+      <span id="message"></span>
+    </footer>
 
     <div id="editor" class="overlay" hidden>
       <form id="editor-form" class="sheet">

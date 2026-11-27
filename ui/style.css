@@ -83,35 +83,19 @@ header {
   border-bottom: 1px solid var(--line);
 }
 
-#search {
-  flex: 0 0 220px;
-  padding: 5px 9px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--bg);
-  color: inherit;
-  font: inherit;
-  outline: none;
-  -webkit-user-select: text;
-  user-select: text;
-}
-
-#search:focus {
-  border-color: var(--blue);
-}
-
-/* Full-width basis so the scope chips always wrap onto a row of their own. */
+/* New on the left, count and refresh on the right; the auto margins centre the
+   chips in the space left between them. */
 .scopes {
   display: flex;
   gap: 4px;
   flex-wrap: wrap;
-  flex-basis: 100%;
+  margin: 0 auto;
 }
 
 .count {
-  margin-left: auto;
   color: var(--dim);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .chip {
@@ -307,11 +291,36 @@ tbody button:disabled {
   text-align: center;
 }
 
+/* The filter field lives at the very bottom, with the status line beside it. */
 footer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   min-height: 26px;
-  padding: 4px 12px;
+  padding: 6px 12px;
   border-top: 1px solid var(--line);
   background: var(--panel);
+}
+
+#search {
+  flex: 0 0 220px;
+  padding: 5px 9px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  outline: none;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+#search:focus {
+  border-color: var(--blue);
+}
+
+#message {
+  flex: 1;
   color: var(--dim);
   font-size: 11.5px;
   overflow: hidden;
@@ -319,7 +328,7 @@ footer {
   white-space: nowrap;
 }
 
-footer.error {
+#message.error {
   color: var(--red);
 }
 
@@ -334,7 +343,7 @@ footer.error {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 24px;
+  padding: 8px;
   background: var(--scrim);
 }
 
