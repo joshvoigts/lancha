@@ -197,12 +197,37 @@ td.num {
 td.label {
   max-width: 420px;
   overflow: hidden;
-  text-overflow: ellipsis;
   cursor: pointer;
+}
+
+/* Job is the first column to give up space: `break-all` drops its min-content
+   width to one character, so the table shrinks here before it overflows, and
+   the one-line clamp turns the squeeze into an ellipsis rather than a second
+   line. Every other column keeps its content width. */
+td.label .name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 1;
+  overflow: hidden;
+  white-space: normal;
+  word-break: break-all;
 }
 
 td.label:hover {
   color: var(--blue);
+}
+
+/* The buttons are pinned to the right edge so they stay reachable when the
+   table is wider than the window; whatever slides underneath is the price. */
+thead th.actions,
+tbody td.actions {
+  position: sticky;
+  right: 0;
+  background: var(--bg);
+}
+
+tbody tr:hover td.actions {
+  background-image: linear-gradient(var(--hover), var(--hover));
 }
 
 td.actions {

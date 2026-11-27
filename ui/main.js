@@ -149,15 +149,18 @@ function row(job) {
 
   const name = document.createElement("td");
   name.className = "label";
-  name.textContent = job.label;
   name.title = `${job.path}\n(click to reveal in Finder)`;
   name.onclick = () => run("reveal", job, false);
+  const text = document.createElement("span");
+  text.className = "name";
+  text.textContent = job.label;
+  name.append(text);
   if (job.disabled) {
     const badge = document.createElement("span");
     badge.className = "badge";
     badge.textContent = "disabled";
     badge.title = "Disabled in launchd's overrides database";
-    name.append(badge);
+    text.append(badge);
   }
   tr.append(name);
 
