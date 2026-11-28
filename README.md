@@ -1,4 +1,4 @@
-# Launchd Manager (Tauri)
+# Lancha (Tauri)
 
 A deliberately small front end for `launchd`: one table of every LaunchAgent and LaunchDaemon on the machine, a live status dot, and the handful of `launchctl` verbs that matter. No editor, no plist builder — browse, start, stop, reload.
 
@@ -123,7 +123,7 @@ If you would rather have a notification than a log line, `osascript -e 'display 
 - The UI follows the system appearance (`prefers-color-scheme`), including native form controls, and switches live when you toggle Light/Dark in System Settings.
 - `launchctl print-disabled system` needs root, so Enable/Disable state shown for daemons assumes “enabled” unless the app happens to be running as root.
 - `/System/Library/...` entries are SIP-protected. They are read-only in practice and launchd will refuse the verbs above.
-- The icon is drawn by `build.rs` (Tauri refuses to compile without `icons/icon.png`). For a bundled `.app` with a real icon, run `cargo tauri icon path/to/app-icon.png` and add `icons/icon.icns` to `bundle.icon`.
+- The icon is committed art. `icons/boat.png` is the 1024 px source; `cargo tauri icon icons/boat.png` (needs `cargo install tauri-cli`) regenerates the sizes and `icon.icns` from it. `build.rs` draws nothing — it only runs `tauri-build`. A macOS icon has to carry its own rounded tile and 100 px transparent margin, because the system does not mask it; drawing art edge to edge is what makes an app look like a square in the Dock.
 
 ## Layout
 
@@ -132,6 +132,6 @@ If you would rather have a notification than a log line, `osascript -e 'display 
     src-tauri/src/main.rs     entry point and the platform gate
     src-tauri/src/app.rs      the Tauri window and its five commands (macOS only)
     src-tauri/src/launchd.rs  scanning, launchctl, plist read/write, tests
-    src-tauri/build.rs        draws the placeholder icon, runs tauri-build
+    src-tauri/build.rs        runs tauri-build (macOS only)
 
 Only `app.rs` and the two macOS-only build steps are platform-bound: the `tauri` and `tauri-build` dependencies are declared under `[target.'cfg(target_os = "macos")']`, so `cargo test` builds and runs the `launchd` tests on Linux too (and doesn’t drag in GTK or dbus). On other platforms the binary compiles to a stub that exits with a message.

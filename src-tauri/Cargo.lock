@@ -1770,12 +1770,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "launchd-manager"
+name = "lancha"
 version = "0.1.0"
 dependencies = [
  "libc",
  "plist",
- "png",
  "serde",
  "tauri",
  "tauri-build",

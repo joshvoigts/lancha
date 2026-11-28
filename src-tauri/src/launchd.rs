@@ -589,7 +589,7 @@ fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
 
 fn install(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let staging =
-        std::env::temp_dir().join(format!("launchd-manager-{}.plist", std::process::id()));
+        std::env::temp_dir().join(format!("lancha-{}.plist", std::process::id()));
     std::fs::write(&staging, bytes).map_err(|error| error.to_string())?;
 
     let source = staging.to_string_lossy().into_owned();
@@ -813,9 +813,16 @@ fn print_summary(domain: &str, label: &str) -> String {
         .lines()
         .filter(|line| {
             let line = line.trim_start();
-            ["state =", "runs =", "last exit", "program =", "path =", "pid ="]
-                .iter()
-                .any(|key| line.starts_with(key))
+            [
+                "state =",
+                "runs =",
+                "last exit",
+                "program =",
+                "path =",
+                "pid =",
+            ]
+            .iter()
+            .any(|key| line.starts_with(key))
         })
         .map(|line| line.trim().to_string())
         .collect::<Vec<_>>()
@@ -1195,10 +1202,7 @@ disabled services = {
         set(
             &mut dict,
             "StartCalendarInterval",
-            Value::Array(vec![
-                Value::Dictionary(morning),
-                Value::Dictionary(evening),
-            ]),
+            Value::Array(vec![Value::Dictionary(morning), Value::Dictionary(evening)]),
         );
 
         assert_eq!(
@@ -1218,7 +1222,10 @@ disabled services = {
     fn writes_one_trigger_as_a_dictionary_and_several_as_an_array() {
         let one = calendar_value(&[calendar(Some(0), Some(9))]).unwrap();
         let block = one.as_dictionary().expect("one trigger is a dictionary");
-        assert_eq!(block.get("Hour").and_then(Value::as_unsigned_integer), Some(9));
+        assert_eq!(
+            block.get("Hour").and_then(Value::as_unsigned_integer),
+            Some(9)
+        );
 
         let many = calendar_value(&[calendar(Some(0), Some(9)), calendar(None, Some(21))]).unwrap();
         let blocks = many.as_array().unwrap();
@@ -1269,7 +1276,11 @@ disabled services = {
         ];
 
         let mut dict = Dictionary::new();
-        set(&mut dict, "StartCalendarInterval", calendar_value(&source).unwrap());
+        set(
+            &mut dict,
+            "StartCalendarInterval",
+            calendar_value(&source).unwrap(),
+        );
 
         assert_eq!(calendar_entries(&dict), source);
     }
@@ -1278,27 +1289,37 @@ disabled services = {
     fn rejects_out_of_range_calendar_values() {
         assert!(check_calendar(&[calendar(Some(60), None)]).is_err());
         assert!(check_calendar(&[calendar(None, Some(24))]).is_err());
-        assert!(check_calendar(&[CalendarEntry { day: Some(0), ..Default::default() }]).is_err());
-        assert!(check_calendar(&[CalendarEntry { month: Some(13), ..Default::default() }]).is_err());
+        assert!(check_calendar(&[CalendarEntry {
+            day: Some(0),
+            ..Default::default()
+        }])
+        .is_err());
+        assert!(check_calendar(&[CalendarEntry {
+            month: Some(13),
+            ..Default::default()
+        }])
+        .is_err());
 
         assert!(check_calendar(&[calendar(Some(0), Some(23))]).is_ok());
-        assert!(check_calendar(&[CalendarEntry { weekday: Some(7), ..Default::default() }]).is_ok());
+        assert!(check_calendar(&[CalendarEntry {
+            weekday: Some(7),
+            ..Default::default()
+        }])
+        .is_ok());
         assert!(check_calendar(&[CalendarEntry::default()]).is_ok());
     }
 
     #[test]
     fn tail_reads_the_end_of_a_file() {
-        let path = std::env::temp_dir().join(format!(
-            "launchd-manager-tail-{}.log",
-            std::process::id()
-        ));
+        let path =
+            std::env::temp_dir().join(format!("lancha-tail-{}.log", std::process::id()));
         std::fs::write(&path, "one\ntwo\nthree\n").unwrap();
         let name = path.to_string_lossy().into_owned();
 
         assert_eq!(tail(&name, 2), "two\nthree");
         assert_eq!(tail(&name, 10), "one\ntwo\nthree");
         assert_eq!(tail("", 5), "");
-        assert_eq!(tail("/nonexistent/launchd-manager.log", 5), "");
+        assert_eq!(tail("/nonexistent/lancha.log", 5), "");
 
         let _ = std::fs::remove_file(&path);
     }
@@ -1306,7 +1327,7 @@ disabled services = {
     #[test]
     fn tail_drops_the_partial_first_line_of_a_big_file() {
         let path = std::env::temp_dir().join(format!(
-            "launchd-manager-tail-big-{}.log",
+            "lancha-tail-big-{}.log",
             std::process::id()
         ));
         // Well past the 512 KB window, so the seek lands mid-line.
@@ -1320,7 +1341,10 @@ disabled services = {
         let text = tail(&name, 2);
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(lines.len(), 2);
-        assert!(lines[0].starts_with("007998 "), "a whole line, not a tail end");
+        assert!(
+            lines[0].starts_with("007998 "),
+            "a whole line, not a tail end"
+        );
         assert!(lines[1].starts_with("007999 "));
 
         let _ = std::fs::remove_file(&path);

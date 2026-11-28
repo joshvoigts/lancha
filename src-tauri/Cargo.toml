@@ -1,5 +1,5 @@
 [package]
-name = "launchd-manager"
+name = "lancha"
 version = "0.1.0"
 edition = "2021"
 description = "A small Tauri front end for launchd"
@@ -17,4 +17,3 @@ tauri = "2"
 
 [target.'cfg(target_os = "macos")'.build-dependencies]
 tauri-build = "2"
-png = "0.18"
