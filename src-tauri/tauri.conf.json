@@ -23,7 +23,7 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["app"],
+    "targets": ["app", "dmg"],
     "category": "DeveloperTool",
     "shortDescription": "Browse and control launchd jobs",
     "icon": [

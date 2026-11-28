@@ -588,8 +588,7 @@ fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
 }
 
 fn install(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let staging =
-        std::env::temp_dir().join(format!("lancha-{}.plist", std::process::id()));
+    let staging = std::env::temp_dir().join(format!("lancha-{}.plist", std::process::id()));
     std::fs::write(&staging, bytes).map_err(|error| error.to_string())?;
 
     let source = staging.to_string_lossy().into_owned();
@@ -1311,8 +1310,7 @@ disabled services = {
 
     #[test]
     fn tail_reads_the_end_of_a_file() {
-        let path =
-            std::env::temp_dir().join(format!("lancha-tail-{}.log", std::process::id()));
+        let path = std::env::temp_dir().join(format!("lancha-tail-{}.log", std::process::id()));
         std::fs::write(&path, "one\ntwo\nthree\n").unwrap();
         let name = path.to_string_lossy().into_owned();
 
@@ -1326,10 +1324,7 @@ disabled services = {
 
     #[test]
     fn tail_drops_the_partial_first_line_of_a_big_file() {
-        let path = std::env::temp_dir().join(format!(
-            "lancha-tail-big-{}.log",
-            std::process::id()
-        ));
+        let path = std::env::temp_dir().join(format!("lancha-tail-big-{}.log", std::process::id()));
         // Well past the 512 KB window, so the seek lands mid-line.
         let mut content = String::new();
         for index in 0..8000 {
