@@ -5,18 +5,18 @@ Lancha has a small Tauri shell and a Rust launchd module.
 | Path | Role |
 | --- | --- |
 | `src-tauri/src/main.rs` | Selects the macOS app or a non-macOS stub. |
-| `src-tauri/src/app.rs` | Defines the Tauri window and five commands. |
+| `src-tauri/src/app.rs` | Defines five Tauri commands and runs the app. |
 | `src-tauri/src/launchd.rs` | Scans, parses, writes, and inspects launchd jobs; includes tests. |
 | `ui/` | Static HTML, CSS, and JavaScript embedded into the app. |
 | `src-tauri/build.rs` | Runs `tauri-build` on macOS. |
 
 ## Scanning and state
 
-Lancha reads plists from `~/Library/LaunchAgents`, `/Library/LaunchAgents`, `/System/Library/LaunchAgents`, `/Library/LaunchDaemons`, and `/System/Library/LaunchDaemons`. It uses each plist's `Label`, falling back to the filename.
+Lancha reads plists from `~/Library/LaunchAgents`, `/Library/LaunchAgents`, `/System/Library/LaunchAgents`, `/Library/LaunchDaemons`, and `/System/Library/LaunchDaemons`. It uses each plist's `Label`, falling back to the file stem.
 
-Each scan merges plist data with `launchctl list` for the GUI domain, `launchctl print system`, and `launchctl print-disabled` for the GUI and system domains. There is no cache between scans. The UI refreshes every three seconds and derives status from the PID, loaded state, and last exit code.
+Each scan merges plist data with `launchctl list` for the GUI domain, `launchctl print system`, and `launchctl print-disabled` for the GUI and system domains. Job data is not cached between scans; the username is resolved once. Agents run in `gui/<uid>`; daemons run in `system`.
 
-The **Mine** filter uses `whoami`, falling back to `USER`, to derive a `com.<username>.` prefix.
+The UI refreshes every three seconds, reuses unchanged rows, and derives status from the PID, loaded state, and last exit code. The **Mine** filter uses `whoami`, falling back to `USER`, to derive a `com.<username>.` prefix.
 
 ## Actions and logs
 

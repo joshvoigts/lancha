@@ -1,6 +1,3 @@
-/* Light is the base palette; the dark block below overrides it when macOS is in
-   dark mode. `color-scheme` makes the native bits — scrollbars, checkboxes,
-   selects, the number spinner — follow the same choice. */
 :root {
   color-scheme: light dark;
   --bg: #f4f4f6;
@@ -52,11 +49,7 @@
   box-sizing: border-box;
 }
 
-/* The window itself never scrolls — `main` owns the only scrollbar. Locking the
-   root also keeps WebKit from rubber-banding the whole page: the bounce pulls
-   the content up and reveals the webview's own white backdrop under the footer,
-   which looks like a torn seam in dark mode. `overscroll-behavior` is what
-   actually stops it; `overflow: hidden` just guarantees a zero scroll range. */
+/* Prevent WebKit rubber-band scrolling from exposing the webview backdrop. */
 html,
 body {
   height: 100%;
@@ -78,9 +71,7 @@ body {
 
 /* Toolbar */
 
-/* Two visible items — New and the chips — but three tracks. The empty third
-   track is the same width as the first, so the chips stay centred in the window
-   instead of drifting to sit midway between the two things that are there. */
+/* The empty third track keeps the scope chips centered. */
 header {
   display: grid;
   grid-template-columns: 1fr auto 1fr;
@@ -91,8 +82,6 @@ header {
   border-bottom: 1px solid var(--line);
 }
 
-/* An action, not a filter: square corners like the app's other buttons rather
-   than the scope chips' pill. */
 #new {
   justify-self: start;
   border-radius: 6px;
@@ -105,8 +94,7 @@ header {
   justify-self: center;
 }
 
-/* The count and refresh sit at the right end of the footer, where the message's
-   `flex: 1` pushes them. */
+/* The flexible message pushes the count and refresh right. */
 .count {
   color: var(--dim);
   font-variant-numeric: tabular-nums;
@@ -157,10 +145,7 @@ table {
   border-collapse: collapse;
 }
 
-/* The rule under the header is a shadow, not a border: with collapsed borders
-   the line belongs to the table grid, so it stays behind while the sticky cell
-   scrolls over it and the header melts into the row beneath. A shadow is
-   painted with the cell, so it travels with the header. */
+/* A cell shadow keeps the header rule attached while scrolling. */
 thead th {
   position: sticky;
   top: 0;
@@ -180,7 +165,6 @@ tbody td {
   white-space: nowrap;
 }
 
-/* The whole row opens the job, so the whole row is a target. */
 tbody tr {
   cursor: pointer;
 }
@@ -210,10 +194,7 @@ td.label {
   overflow: hidden;
 }
 
-/* Job is the first column to give up space: `break-all` drops its min-content
-   width to one character, so the table shrinks here before it overflows, and
-   the one-line clamp turns the squeeze into an ellipsis rather than a second
-   line. Every other column keeps its content width. */
+/* Let the job label shrink and ellipsize before the other columns. */
 td.label .name {
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -227,11 +208,7 @@ td.label:hover {
   color: var(--blue);
 }
 
-/* Disabled is not another health state — launchd can hold a job loaded and
-   disabled at once — so it cannot ride on the dot's colour. It rides on the
-   name instead: dimmed to match the other passive columns, which costs the
-   label no width where the old badge did. Hover still turns it blue, so the
-   row keeps its click affordance. */
+/* Disabled is independent of health, so dim the label instead of the dot. */
 tr.disabled .name {
   color: var(--dim);
 }
@@ -240,8 +217,7 @@ tr.disabled td.label:hover .name {
   color: var(--blue);
 }
 
-/* The buttons are pinned to the right edge so they stay reachable when the
-   table is wider than the window; whatever slides underneath is the price. */
+/* Keep actions reachable when the table overflows. */
 thead th.actions,
 tbody td.actions {
   position: sticky;
@@ -313,7 +289,6 @@ tbody button:disabled {
   text-align: center;
 }
 
-/* The filter field lives at the very bottom, with the status line beside it. */
 footer {
   display: flex;
   align-items: center;
@@ -356,8 +331,7 @@ footer {
 
 /* Job editor */
 
-/* Above the sticky table header, which carries `z-index: 1`; the two overlays
-   stack in DOM order on top of each other. */
+/* Overlays sit above the sticky header and stack in DOM order. */
 .overlay {
   position: fixed;
   inset: 0;
@@ -467,7 +441,7 @@ footer {
   gap: 4px;
 }
 
-/* `display: flex` above would otherwise win over the UA's [hidden] rule. */
+/* Override the flex display for [hidden]. */
 .calendar-body[hidden] {
   display: none;
 }
@@ -495,7 +469,7 @@ footer {
   padding-left: 8px;
 }
 
-/* The spinners eat half of a five-up row; the keys are small numbers anyway. */
+/* Hide spin buttons to preserve space in the five-column grid. */
 .calendar-row input::-webkit-outer-spin-button,
 .calendar-row input::-webkit-inner-spin-button {
   -webkit-appearance: none;
@@ -545,13 +519,13 @@ footer {
   border-top: 1px solid var(--line);
 }
 
-/* The file verbs sit on the left; the dismiss button takes the right edge. */
+/* Push dismissal buttons to the right. */
 #editor-cancel,
 #log-close {
   margin-left: auto;
 }
 
-/* An error gets the whole line above the buttons rather than squeezing them. */
+/* Give errors their own line instead of squeezing the buttons. */
 .hint {
   flex: 1 1 100%;
   color: var(--red);

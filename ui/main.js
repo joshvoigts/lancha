@@ -2,10 +2,7 @@ const { invoke } = window.__TAURI__.core;
 
 const byId = (id) => document.getElementById(id);
 
-/**
- * The filter bar. "Mine" and "All" are rules; the rest name a plist directory
- * tree, so "Global" covers /Library/LaunchAgents and /Library/LaunchDaemons.
- */
+// Location chips match scope slugs by prefix; Mine and All are special cases.
 const SCOPES = [
   ["mine", "Mine"],
   ["all", "All"],
@@ -14,7 +11,6 @@ const SCOPES = [
   ["system", "System"],
 ];
 
-/** What the Location column calls each plist directory. */
 const LOCATIONS = {
   "user-agent": "User Agents",
   "global-agent": "Global Agents",
@@ -23,11 +19,7 @@ const LOCATIONS = {
   "system-daemon": "System Daemons",
 };
 
-/**
- * StartCalendarInterval columns, in the order the form shows them. The ranges
- * mirror `CalendarEntry::fields` in launchd.rs, which is what actually rejects
- * an out-of-range value.
- */
+// Calendar columns and limits; backend validation is in launchd.rs.
 const CALENDAR_FIELDS = [
   ["month", "Month", 1, 12],
   ["day", "Day", 1, 31],
@@ -83,34 +75,26 @@ const log = {
   close: byId("log-close"),
 };
 
-let jobs = []; // last scan, straight from the backend
-let ownedPrefix = ""; // e.g. "com.example." — backs the "Mine" filter
-let scope = "mine"; // selected filter; the user's own jobs by default
-let query = ""; // lowercased label filter
-let busy = false; // a launchctl command is in flight
-let inspected = null; // the job the log sheet is showing, if any
+let jobs = [];
+let ownedPrefix = "";
+let scope = "mine";
+let query = "";
+let busy = false;
+let inspected = null;
 let logTimer = null;
-let logBusy = false; // an inspect call is in flight
+let logBusy = false;
 
-/** Row elements by job path, with the signature each was built from. Rebuilding
- *  the table wholesale every three seconds would throw away whatever the
- *  inspector has selected, so a row is only replaced when its job changed. */
+// Reuse unchanged rows so periodic refreshes preserve the DOM.
 const rowCache = new Map();
 
 // Rendering
 
-/** Everything the UI knows about a job is derived from this one string. */
 function health(job) {
   if (job.pid) return "running";
   if (job.loaded) return job.lastExit ? "failed" : "idle";
   return "stopped";
 }
 
-/**
- * "Mine" is a label-prefix rule and "All" is everything; the rest are
- * locations. A chip named "global" covers "global-agent" and "global-daemon"
- * alike, so the chip slug is just the common prefix of its plist scopes.
- */
 function inScope(job) {
   if (scope === "all") return true;
   if (scope === "mine") return job.label.startsWith(ownedPrefix);
@@ -121,7 +105,7 @@ function visible() {
   return jobs.filter((job) => inScope(job) && job.label.toLowerCase().includes(query));
 }
 
-/** Assigning `textContent` swaps in a fresh text node; skip it if nothing moved. */
+// Avoid replacing an unchanged text node.
 function setText(element, text) {
   if (element.textContent !== text) element.textContent = text;
 }
@@ -139,8 +123,7 @@ function render() {
   el.empty.hidden = shown.length > 0;
   setText(el.empty, emptyMessage());
 
-  // Reuse the row a job already has unless it was built from a different
-  // signature, then drop the leftovers and put the rest in order.
+  // Reuse unchanged rows, remove stale rows, and restore their order.
   const next = shown.map((job) => {
     const signature = rowSignature(job);
     const known = rowCache.get(job.path);
@@ -167,7 +150,7 @@ function render() {
   }
 }
 
-/** Everything `row()` draws, so a change here means the row has to be rebuilt. */
+// Inputs that require a row rebuild.
 function rowSignature(job) {
   return [
     busy,
@@ -192,11 +175,7 @@ function emptyMessage() {
 function row(job) {
   const state = health(job);
   const tr = document.createElement("tr");
-  // Health is the dot's one colour language; `disabled` is a separate axis — a
-  // job can be loaded and disabled at the same time — so it rides on the name
-  // instead, where it costs the label no width.
   tr.className = job.disabled ? `${state} disabled` : state;
-  // The row opens the job; only its buttons act on it directly.
   tr.onclick = (event) => {
     if (event.target.closest("button, td.actions")) return;
     openEditor(job);
@@ -289,7 +268,6 @@ async function openEditor(job) {
   }
 }
 
-/** One StartCalendarInterval row: five optional numbers and a remove button. */
 function calendarRow(entry = {}) {
   const row = document.createElement("div");
   row.className = "calendar-row";
@@ -312,7 +290,6 @@ function calendarRow(entry = {}) {
   remove.title = "Remove this time";
   remove.onclick = () => {
     row.remove();
-    // No rows, no calendar: the block folds back to the "+ Add a time" button.
     form.calendarBody.hidden = form.calendar.children.length === 0;
   };
   row.append(remove);
@@ -325,7 +302,6 @@ function showDraft(draft) {
   form.title.textContent = editing ? "Edit job" : "New job";
   form.path.value = draft.path;
   form.scopeRow.hidden = editing;
-  // The file verbs only make sense once there is a file on disk.
   for (const control of [form.log, form.reveal, form.raw]) control.hidden = !editing;
   form.label.value = draft.label;
   form.program.value = draft.program;
@@ -341,7 +317,7 @@ function showDraft(draft) {
   form.hint.textContent = "";
   form.root.hidden = false;
 
-  // Put the caret after the reverse-DNS prefix so naming is one motion.
+  // Place the caret at the end of the label.
   form.label.focus();
   form.label.setSelectionRange(form.label.value.length, form.label.value.length);
 }
@@ -371,7 +347,7 @@ function draftFromForm() {
   };
 }
 
-/** Rows left entirely blank are dropped: launchd reads `{}` as "every minute". */
+// Blank rows would otherwise become an every-minute trigger.
 function calendarFromForm() {
   const entries = [...form.calendar.children].map((row) => {
     const inputs = [...row.querySelectorAll("input")];
@@ -412,7 +388,7 @@ async function refreshLog() {
       label: job.label,
       domain: job.domain,
     });
-    if (inspected !== job) return; // the sheet moved on while we were waiting
+    if (inspected !== job) return; // Ignore a stale response.
     log.hint.textContent = "";
     log.status.textContent =
       view.status || "launchd has no record of this job — it is not loaded.";
@@ -518,7 +494,7 @@ log.root.onclick = (event) => {
   if (event.target === log.root) closeLog();
 };
 
-/** `edit` and `reveal` are `/usr/bin/open` verbs: only the path matters. */
+// The backend maps these verbs to /usr/bin/open.
 function openPath(verb) {
   invoke("job_action", {
     action: verb,
@@ -529,7 +505,7 @@ function openPath(verb) {
 }
 
 form.log.onclick = () => {
-  // The log needs the domain, which only the last scan knows.
+  // The last scan supplies the job's domain.
   const job = jobs.find((candidate) => candidate.path === form.path.value);
   if (job) openLog(job);
   else say("that job is not in the list any more — press ↻", true);

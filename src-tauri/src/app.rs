@@ -1,5 +1,3 @@
-//! The Tauri shell: one window and five commands over `launchd`. macOS only.
-
 use crate::launchd;
 use tauri::Builder;
 

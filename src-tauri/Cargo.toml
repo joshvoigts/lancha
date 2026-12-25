@@ -5,9 +5,6 @@ edition = "2021"
 description = "A small Tauri front end for launchd"
 license = "MIT"
 
-# launchd only exists on macOS, so the GUI stack is macOS-only too. The rest —
-# plist parsing, launchctl, the tests — is plain Rust, which keeps `cargo test`
-# runnable on a Linux box.
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 plist = "1"

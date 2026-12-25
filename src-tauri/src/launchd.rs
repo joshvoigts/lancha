@@ -1,11 +1,4 @@
-//! Everything that talks to launchd.
-//!
-//! Each scan merges two independent sources of truth:
-//!
-//! * the plist directories, which say what *could* run, and
-//! * `launchctl`, which says what *is* loaded and running.
-//!
-//! Nothing is cached between scans, so the table can never drift from reality.
+//! Scanning, editing, and inspecting launchd jobs.
 
 use plist::{Dictionary, Value};
 use serde::{Deserialize, Serialize};
@@ -18,35 +11,35 @@ use std::sync::LazyLock;
 
 const LAUNCHCTL: &str = "/bin/launchctl";
 
-/// A single job, as the table displays it.
+/// A job shown in the table.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Job {
     pub label: String,
-    /// Absolute path of the plist on disk.
+    /// Plist path.
     pub path: String,
-    /// Which directory the plist came from.
+    /// Plist directory scope.
     pub scope: &'static str,
-    /// The launchd domain the plist belongs to: `gui/<uid>` or `system`.
+    /// Launchd domain: `gui/<uid>` or `system`.
     pub domain: String,
     pub pid: Option<u32>,
     pub last_exit: Option<i32>,
-    /// Present in launchd's view of the domain, i.e. bootstrapped.
+    /// Whether the job is bootstrapped.
     pub loaded: bool,
-    /// Marked disabled in launchd's overrides database.
+    /// Whether launchd has a disabled override for it.
     pub disabled: bool,
 }
 
-/// One scan's worth of data.
+/// Current jobs and the user's label prefix.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
     pub jobs: Vec<Job>,
-    /// Label prefix of jobs this user created, e.g. `com.example.`
+    /// Prefix for labels owned by this user.
     pub owned_prefix: String,
 }
 
-/// A plist directory together with the domain its jobs live in.
+/// A plist directory and its launchd domain.
 struct Scope {
     slug: &'static str,
     dir: PathBuf,
@@ -68,7 +61,7 @@ fn scopes() -> Vec<Scope> {
             dir: PathBuf::from("/Library/LaunchAgents"),
             domain: gui.clone(),
         },
-        // Agents shipped by the system still run once per logged-in user.
+        // System agents run in the user's GUI domain.
         Scope {
             slug: "system-agent",
             dir: PathBuf::from("/System/Library/LaunchAgents"),
@@ -96,7 +89,7 @@ fn domains() -> Vec<String> {
         .collect()
 }
 
-/// The login name, resolved once, used to spot jobs the user created.
+/// Login name used to identify the user's jobs.
 static USERNAME: LazyLock<String> = LazyLock::new(|| {
     let whoami = Command::new("/usr/bin/whoami")
         .output()
@@ -107,7 +100,7 @@ static USERNAME: LazyLock<String> = LazyLock::new(|| {
     whoami.unwrap_or_else(|| std::env::var("USER").unwrap_or_default())
 });
 
-/// Reverse-DNS prefix the user's own jobs are expected to share.
+/// Reverse-DNS prefix for the user's jobs.
 pub fn owned_prefix() -> String {
     prefix_for(&USERNAME)
 }
@@ -116,7 +109,7 @@ fn prefix_for(user: &str) -> String {
     format!("com.{user}.")
 }
 
-/// Read every plist and merge in what launchctl knows about it.
+/// Scan plists and merge live launchd state.
 pub fn scan() -> Snapshot {
     let statuses = statuses();
     let disabled = disabled_services();
@@ -159,7 +152,7 @@ pub fn scan() -> Snapshot {
     }
 }
 
-/// The plist's `Label`, or the file name for plists we cannot parse.
+/// Plist label, falling back to the file stem.
 fn label_of(path: &Path) -> Option<String> {
     let label = Value::from_file(path)
         .ok()
@@ -179,16 +172,16 @@ struct Status {
     last_exit: Option<i32>,
 }
 
-/// Live state for both domains, keyed by label.
+/// Live job state for both domains, keyed by label.
 fn statuses() -> HashMap<String, Status> {
     let mut statuses = HashMap::new();
 
-    // `launchctl list` covers the caller's own (gui) domain.
+    // launchctl list covers the GUI domain.
     if let Ok(output) = Command::new(LAUNCHCTL).arg("list").output() {
         parse_list(&String::from_utf8_lossy(&output.stdout), &mut statuses);
     }
 
-    // The system domain needs `print system`; it is readable without root.
+    // System status is readable without root.
     if let Ok(output) = Command::new(LAUNCHCTL).args(["print", "system"]).output() {
         if output.status.success() {
             parse_print(&String::from_utf8_lossy(&output.stdout), &mut statuses);
@@ -198,7 +191,7 @@ fn statuses() -> HashMap<String, Status> {
     statuses
 }
 
-/// `launchctl list` prints `PID<TAB>Status<TAB>Label`, with `-` for no PID.
+/// Parse PID, exit status, and label from launchctl list.
 fn parse_list(text: &str, statuses: &mut HashMap<String, Status>) {
     for line in text.lines() {
         let mut fields = line.split_whitespace();
@@ -222,8 +215,7 @@ fn parse_list(text: &str, statuses: &mut HashMap<String, Status>) {
     }
 }
 
-/// `launchctl print <domain>` lists `PID<TAB>Label` inside its `services` block.
-/// Services with state print a nested block instead; we only need the flat lines.
+/// Parse flat services from launchctl print; nested state blocks are ignored.
 fn parse_print(text: &str, statuses: &mut HashMap<String, Status>) {
     let mut inside = false;
     let mut depth = 0usize;
@@ -270,7 +262,7 @@ fn parse_print(text: &str, statuses: &mut HashMap<String, Status>) {
     }
 }
 
-/// Labels launchd refuses to bootstrap, per domain.
+/// Disabled labels by launchd domain.
 fn disabled_services() -> HashMap<String, HashSet<String>> {
     let mut disabled = HashMap::new();
 
@@ -292,7 +284,7 @@ fn disabled_services() -> HashMap<String, HashSet<String>> {
     disabled
 }
 
-/// `launchctl print-disabled` prints `"label" => disabled` per service.
+/// Parse launchctl print-disabled output.
 fn parse_disabled(text: &str) -> HashSet<String> {
     text.lines()
         .filter_map(|line| {
@@ -302,9 +294,9 @@ fn parse_disabled(text: &str) -> HashSet<String> {
         .collect()
 }
 
-/// Run one of the verbs the UI exposes.
+/// Run a UI action.
 pub fn action(action: &str, path: &str, label: &str, domain: &str) -> Result<String, String> {
-    // File verbs, not launchctl ones.
+    // Open the plist instead of calling launchctl.
     if action == "reveal" || action == "edit" {
         let mut open = Command::new("/usr/bin/open");
         if action == "reveal" {
@@ -331,14 +323,13 @@ pub fn action(action: &str, path: &str, label: &str, domain: &str) -> Result<Str
 
 // Reading and writing plists
 
-/// The subset of a plist the form edits. Every other key in the file is left
-/// alone on save, so hand-written plists survive a round trip.
+/// Form-managed plist fields; other keys are preserved.
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Draft {
-    /// Existing plist; empty when the job is new.
+    /// Empty for a new job.
     pub path: String,
-    /// Where a new plist goes: `user-agent`, `global-agent` or `global-daemon`.
+    /// Destination for a new plist.
     pub scope: String,
     pub label: String,
     pub program: String,
@@ -347,16 +338,14 @@ pub struct Draft {
     pub run_at_load: bool,
     pub keep_alive: bool,
     pub start_interval: Option<u64>,
-    /// One entry per `StartCalendarInterval` trigger; empty means "not set".
+    /// Calendar triggers; empty means unset.
     #[serde(default)]
     pub calendar_interval: Vec<CalendarEntry>,
     pub stdout_path: String,
     pub stderr_path: String,
 }
 
-/// A single `StartCalendarInterval` trigger. A field left out matches any
-/// value, so `{ Hour: 9 }` is every day at 09:00 and `{}` is every minute — the
-/// form never writes the latter, it drops blank rows instead.
+/// One calendar trigger; omitted fields match any value.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CalendarEntry {
@@ -369,8 +358,7 @@ pub struct CalendarEntry {
 }
 
 impl CalendarEntry {
-    /// Each field with its plist key and the range launchd accepts, in the
-    /// order the form shows them.
+    /// Plist keys, values, and valid ranges in form order.
     fn fields(&self) -> [(&'static str, Option<u32>, u32, u32); 5] {
         [
             ("Month", self.month, 1, 12),
@@ -399,7 +387,7 @@ const MANAGED: [&str; 10] = [
     "StandardErrorPath",
 ];
 
-/// Fill a draft from a plist on disk.
+/// Read a draft from a plist.
 pub fn read_job(path: &str) -> Result<Draft, String> {
     let value = Value::from_file(path).map_err(|error| error.to_string())?;
     let dict = value
@@ -407,8 +395,7 @@ pub fn read_job(path: &str) -> Result<Draft, String> {
         .ok_or_else(|| format!("{path} is not a plist dictionary"))?;
     let scope = scope_for_path(Path::new(path)).map_or("user-agent", |scope| scope.slug);
 
-    // `ProgramArguments[0]` is argv[0], so it is the executable when `Program`
-    // is absent — never an argument. Everything after it is a real argument.
+    // ProgramArguments[0] is argv[0], not an argument.
     let (program, arguments) = program_and_arguments(dict);
 
     Ok(Draft {
@@ -429,7 +416,7 @@ pub fn read_job(path: &str) -> Result<Draft, String> {
     })
 }
 
-/// Write a draft back, reloading the job if launchd already had it.
+/// Save a draft and reload it if loaded.
 pub fn save_job(draft: Draft) -> Result<String, String> {
     let label = draft.label.trim().to_owned();
     if label.is_empty() {
@@ -451,7 +438,7 @@ pub fn save_job(draft: Draft) -> Result<String, String> {
         ));
     }
 
-    // Start from the file as it is now: keys the form does not show are not ours to drop.
+    // Preserve keys the form does not manage.
     let mut dict = Value::from_file(&path)
         .ok()
         .and_then(|value| value.into_dictionary())
@@ -460,7 +447,7 @@ pub fn save_job(draft: Draft) -> Result<String, String> {
     let loaded = !previous_label.is_empty() && is_loaded(&scope.domain, &previous_label);
 
     if loaded && previous_label != label {
-        // launchd knows the job by its old name; drop that before re-adding it.
+        // Remove the old service name before re-adding it.
         let stale = format!("{}/{}", scope.domain, previous_label);
         let _ = launchctl(&["bootout", stale.as_str()], true);
     }
@@ -492,7 +479,7 @@ pub fn save_job(draft: Draft) -> Result<String, String> {
     Ok(with_warning(format!("saved {}", path.display()), &draft))
 }
 
-/// Overwrite the keys the form owns, leaving the rest of the dictionary alone.
+/// Replace form-managed keys, preserving all others.
 fn patch(dict: &mut Dictionary, draft: &Draft, label: &str) {
     for key in MANAGED {
         let _ = dict.remove(key);
@@ -500,8 +487,7 @@ fn patch(dict: &mut Dictionary, draft: &Draft, label: &str) {
 
     set(dict, "Label", Value::from(label));
 
-    // launchd wants an absolute executable in `Program`; `ProgramArguments[0]`
-    // is argv[0], so repeat the program there and append only real arguments.
+    // ProgramArguments starts with argv[0], so repeat the program.
     let program = draft.program.trim();
     let mut argv = vec![Value::from(program)];
     argv.extend(
@@ -543,7 +529,7 @@ fn set(dict: &mut Dictionary, key: &str, value: Value) {
     let _ = dict.insert(key.to_string(), value);
 }
 
-/// Where a draft should be written, and the domain that owns it.
+/// Destination path and domain for a draft.
 fn destination(draft: &Draft, label: &str) -> Result<(PathBuf, Scope), String> {
     if !draft.path.is_empty() {
         let path = PathBuf::from(&draft.path);
@@ -573,9 +559,9 @@ fn is_loaded(domain: &str, label: &str) -> bool {
         .is_ok_and(|output| output.status.success())
 }
 
-/// Write the plist, installing it as root when launchd's folder refuses us.
+/// Write a plist, escalating on permission errors.
 fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    // ~/Library/LaunchAgents does not exist on a fresh account.
+    // Create the destination directory if needed.
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
@@ -611,7 +597,7 @@ fn install(path: &Path, bytes: &[u8]) -> Result<(), String> {
     result.map(|_| ())
 }
 
-/// Split a plist into the executable and the arguments after argv[0].
+/// Split the executable from arguments after argv[0].
 fn program_and_arguments(dict: &Dictionary) -> (String, Vec<String>) {
     let argv: Vec<String> = dict
         .get("ProgramArguments")
@@ -646,7 +632,7 @@ fn flag(dict: &Dictionary, key: &str) -> bool {
 
 // StartCalendarInterval
 
-/// `StartCalendarInterval` is either a single dictionary or an array of them.
+/// Read one calendar dictionary or an array of them.
 fn calendar_entries(dict: &Dictionary) -> Vec<CalendarEntry> {
     let Some(value) = dict.get("StartCalendarInterval") else {
         return Vec::new();
@@ -678,8 +664,7 @@ fn calendar_entry(block: &Dictionary) -> CalendarEntry {
     }
 }
 
-/// Write the triggers back: one as a dictionary, several as an array. Blank
-/// rows are dropped — an empty dictionary would mean "every minute".
+/// Serialize non-blank triggers as a dictionary or array.
 fn calendar_value(entries: &[CalendarEntry]) -> Option<Value> {
     let mut blocks: Vec<Value> = entries
         .iter()
@@ -706,7 +691,7 @@ fn calendar_block(entry: &CalendarEntry) -> Dictionary {
     block
 }
 
-/// Catch out-of-range values here: launchd does not complain, it just never fires.
+/// Validate calendar ranges before writing.
 fn check_calendar(entries: &[CalendarEntry]) -> Result<(), String> {
     for (key, value, low, high) in entries.iter().flat_map(CalendarEntry::fields) {
         if let Some(value) = value {
@@ -719,21 +704,20 @@ fn check_calendar(entries: &[CalendarEntry]) -> Result<(), String> {
     Ok(())
 }
 
-// Explaining a failure
+// Inspection
 
-/// What the inspect sheet shows: where launchd stands, and what the job printed.
+/// Launchd status and log output for the inspect sheet.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Inspection {
-    /// A few `launchctl print` lines — `state` and `last exit code` live here.
+    /// Selected launchctl print lines.
     pub status: String,
-    /// `None` when the plist does not point at a file.
+    /// None when StandardErrorPath is unset.
     pub stderr: Option<String>,
     pub stdout: Option<String>,
 }
 
-/// Best effort: a missing log or a job launchd has never heard of is not an
-/// error, it is information.
+/// Collect inspection data without failing on missing logs or jobs.
 pub fn inspect(path: &str, label: &str, domain: &str) -> Inspection {
     let dict = Value::from_file(path)
         .ok()
@@ -752,10 +736,7 @@ fn log_for(dict: &Dictionary, key: &str) -> Option<String> {
     (!path.is_empty()).then(|| tail(&path, 60))
 }
 
-/// launchd inherits none of your privacy grants, so a program — or a script it
-/// is handed, or the log it writes — living in a cloud folder or a TCC-protected
-/// folder fails with `Operation not permitted`. Symlinks are resolved first:
-/// `~/bin` is very often a link into Dropbox.
+/// Warn about paths launchd may not be able to access.
 fn access_warning(draft: &Draft) -> Option<&'static str> {
     let home = std::env::var("HOME").unwrap_or_default();
 
@@ -770,7 +751,7 @@ fn access_warning(draft: &Draft) -> Option<&'static str> {
         .find_map(|path| protected(path, &home))
 }
 
-/// The folder a path resolves into, if launchd cannot read it.
+/// Warning for a path in a protected location.
 fn protected(path: &str, home: &str) -> Option<&'static str> {
     let resolved = std::fs::canonicalize(path)
         .map(|real| real.to_string_lossy().into_owned())
@@ -798,7 +779,7 @@ fn with_warning(message: String, draft: &Draft) -> String {
     }
 }
 
-/// The handful of `launchctl print` lines that answer "why did it fail".
+/// Extract state and exit details from launchctl print.
 fn print_summary(domain: &str, label: &str) -> String {
     let service = format!("{domain}/{label}");
     let Ok(output) = Command::new(LAUNCHCTL)
@@ -828,20 +809,34 @@ fn print_summary(domain: &str, label: &str) -> String {
         .join("\n")
 }
 
-/// The last `lines` lines of a file, without slurping a gigabyte of log.
+/// Open a log without allowing a FIFO to wait for a writer on Unix.
+fn open_log_file(path: &str) -> std::io::Result<File> {
+    #[cfg(unix)]
+    let file = {
+        use std::os::unix::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(path)
+    };
+    #[cfg(not(unix))]
+    let file = File::open(path);
+    file
+}
+
+/// Read at most the last 512 KiB and return the requested lines.
 fn tail(path: &str, lines: usize) -> String {
     const WINDOW: u64 = 512 * 1024;
 
     if path.is_empty() {
         return String::new();
     }
-    let Ok(mut file) = File::open(path) else {
+    let Ok(mut file) = open_log_file(path) else {
         return String::new();
     };
     let Ok(metadata) = file.metadata() else {
         return String::new();
     };
-    // A FIFO would block forever and a device like /dev/zero never reaches EOF.
     if !metadata.is_file() {
         return String::new();
     }
@@ -856,7 +851,7 @@ fn tail(path: &str, lines: usize) -> String {
     let mut content = String::from_utf8_lossy(&bytes).into_owned();
 
     if length > WINDOW {
-        // The seek probably landed mid-line; drop what is left of it.
+        // Discard the partial first line.
         if let Some(newline) = content.find('\n') {
             content.drain(..=newline);
         }
@@ -866,7 +861,7 @@ fn tail(path: &str, lines: usize) -> String {
     all[all.len().saturating_sub(lines)..].join("\n")
 }
 
-/// Try as the current user first; escalate only when launchd says we may not.
+/// Run launchctl, escalating privileged commands on permission errors.
 fn launchctl(args: &[&str], privileged: bool) -> Result<String, String> {
     let output = Command::new(LAUNCHCTL)
         .args(args)
@@ -898,12 +893,12 @@ fn needs_root(error: &str) -> bool {
         .any(|needle| error.contains(needle))
 }
 
-/// Re-run through AppleScript so macOS shows its standard password prompt.
+/// Run launchctl with macOS's administrator prompt.
 fn escalate(args: &[&str]) -> Result<String, String> {
     shell(&quoted(LAUNCHCTL, args))
 }
 
-/// Run one shell command as root, prompting for the password if needed.
+/// Run a shell command as root.
 fn shell(command: &str) -> Result<String, String> {
     let script = format!(
         "do shell script \"{}\" with administrator privileges",
@@ -922,7 +917,7 @@ fn shell(command: &str) -> Result<String, String> {
     }
 }
 
-/// A shell command line with every word single-quoted.
+/// Single-quote each shell argument.
 fn quoted(program: &str, args: &[&str]) -> String {
     std::iter::once(program)
         .chain(args.iter().copied())
@@ -987,7 +982,7 @@ system = {
         assert_eq!(statuses["com.example.idle"].pid, None);
         assert_eq!(statuses["com.example.running"].pid, Some(235));
         assert!(statuses["com.example.running"].loaded);
-        // Entries printed as nested blocks are skipped rather than guessed at.
+        // Nested entries are skipped.
         assert!(!statuses.contains_key("com.example.nested"));
     }
 
@@ -1186,7 +1181,7 @@ disabled services = {
         set(&mut block, "Minute", Value::from(u64::from(u32::MAX) + 1));
         set(&mut dict, "StartCalendarInterval", Value::Dictionary(block));
 
-        // Out of a u32's range, so it reads as unset rather than wrapping to 0.
+        // Values above u32::MAX become unset.
         assert_eq!(calendar_entries(&dict), [CalendarEntry::default()]);
     }
 
@@ -1322,10 +1317,35 @@ disabled services = {
         let _ = std::fs::remove_file(&path);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn tail_skips_a_fifo() {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+
+        let path = std::env::temp_dir().join(format!(
+            "lancha-tail-fifo-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        let c_path = CString::new(path.as_os_str().as_bytes()).unwrap();
+        assert_eq!(
+            unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) },
+            0,
+            "mkfifo failed: {}",
+            std::io::Error::last_os_error()
+        );
+        let name = path.to_string_lossy().into_owned();
+
+        assert_eq!(tail(&name, 60), "");
+
+        let _ = std::fs::remove_file(path);
+    }
+
     #[test]
     fn tail_drops_the_partial_first_line_of_a_big_file() {
         let path = std::env::temp_dir().join(format!("lancha-tail-big-{}.log", std::process::id()));
-        // Well past the 512 KB window, so the seek lands mid-line.
+        // Exceeds the 512 KiB read window.
         let mut content = String::new();
         for index in 0..8000 {
             content.push_str(&format!("{index:06} {}\n", "x".repeat(80)));

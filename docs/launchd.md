@@ -14,13 +14,13 @@ Saving an already loaded job boots it out and bootstraps it again. Saving a new 
 
 ## Schedules
 
-`StartInterval` is a positive number of seconds. `StartCalendarInterval` supports month, day, weekday, hour, and minute fields. Blank fields match any value, and blank rows are omitted. One trigger is written as a dictionary; multiple triggers are written as an array.
+`StartInterval` is a positive number of seconds. `StartCalendarInterval` supports month, day, weekday, hour, and minute fields. Blank fields match any value. Blank rows, including an existing empty calendar dictionary, are omitted because an empty dictionary would mean every minute. One trigger is written as a dictionary; multiple triggers are written as an array.
 
-Valid ranges are month 1–12, day 1–31, weekday 0–7 (both 0 and 7 are Sunday), hour 0–23, and minute 0–59. An existing empty calendar dictionary is treated as a blank row and removed on save.
+Valid ranges are month 1–12, day 1–31, weekday 0–7 (both 0 and 7 are Sunday), hour 0–23, and minute 0–59.
 
 ## Logs and macOS limitations
 
-The log sheet shows selected `launchctl print` lines and up to 60 lines from each configured output file. Missing files or unknown jobs produce empty log output rather than an error.
+The log sheet shows selected `launchctl print` lines and up to 60 lines from each configured output file. For larger files, it reads only the final 512 KiB; if that chunk contains a newline, the first partial line is discarded. Non-regular files are skipped. Missing files or unknown jobs produce empty log output rather than an error.
 
 launchd may not access programs, arguments, working directories, or logs in Desktop, Documents, Downloads, or cloud folders without Full Disk Access. Lancha checks these paths, including symlinks, and shows a warning when it detects them.
 
