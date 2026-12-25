@@ -3,3 +3,8 @@
 /src-tauri/target
 /src-tauri/icons/icon.png
 .DS_Store
+_design/
+.env
+.env.local
+*.sqlite*
+._*

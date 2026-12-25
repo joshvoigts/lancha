@@ -1,8 +1,8 @@
 # Lancha (Tauri)
 
-A deliberately small front end for `launchd`: one table of every LaunchAgent and LaunchDaemon on the machine, a live status dot, and the handful of `launchctl` verbs that matter. No editor, no plist builder — browse, start, stop, reload.
+A deliberately small front end for `launchd`: one table of every LaunchAgent and LaunchDaemon on the machine, a live status dot, and the handful of `launchctl` verbs that matter. Browse, start, stop, reload, and edit launchd jobs.
 
-The UI is plain HTML/CSS/JS with no bundler, and the backend is \~800 lines of Rust that shells out to `launchctl`. There is no state to get out of sync: every scan re-reads the plist directories and re-asks `launchctl`, so what you see is what the system currently reports.
+The UI is plain HTML/CSS/JS with no bundler, and the backend is Rust that shells out to `launchctl`. There is no state to get out of sync: every scan re-reads the plist directories and re-asks `launchctl`, so what you see is what the system currently reports.
 
 ## Run
 
